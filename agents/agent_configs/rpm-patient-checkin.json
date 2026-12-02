@@ -1,0 +1,244 @@
+{
+  "name": "rpm-patient-checkin",
+  "tags": ["healthcare", "rpm", "outbound", "hipaa-zrm"],
+  "conversation_config": {
+    "agent": {
+      "language": "en",
+      "first_message": "Hello, may I please speak with {{patient_first_name}}? This is an automated care check-in call from {{clinic_name}}.",
+      "dynamic_variables": {
+        "dynamic_variable_placeholders": {
+          "patient_id": "pat_demo_001",
+          "patient_first_name": "Alex",
+          "clinic_name": "Northstar Care Monitoring",
+          "program_name": "blood pressure monitoring",
+          "device_type": "blood pressure cuff",
+          "missed_days": "3",
+          "callback_phone": "1-800-555-0142"
+        }
+      },
+      "prompt": {
+        "llm": "gemini-2.5-flash",
+        "temperature": 0.1,
+        "max_tokens": 300,
+        "ignore_default_personality": false,
+        "knowledge_base": [],
+        "mcp_server_ids": [],
+        "native_mcp_server_ids": [],
+        "tool_ids": [
+          "tool_verify_patient_identity",
+          "tool_record_rpm_reading",
+          "tool_schedule_callback",
+          "tool_escalate_urgent_symptom"
+        ],
+        "built_in_tools": {
+          "voicemail_detection": {
+            "type": "system",
+            "name": "voicemail_detection",
+            "description": "Invoke immediately if an answering machine, carrier voicemail greeting, or automated beep is detected. Leave the HIPAA-safe callback message with zero clinical details and end the call.",
+            "params": {
+              "system_tool_type": "voicemail_detection",
+              "voicemail_message": "Hello, this is a courtesy call from {{clinic_name}}. Please call us back at {{callback_phone}} at your convenience. Thank you."
+            }
+          },
+          "transfer_to_number": {
+            "type": "system",
+            "name": "transfer_to_number",
+            "description": "Transfer the patient to the on-call nurse triage line after calling escalate_urgent_symptom for any urgent clinical red flag or when the patient requests to speak with a nurse.",
+            "params": {
+              "system_tool_type": "transfer_to_number",
+              "enable_client_message": true,
+              "transfers": [
+                {
+                  "condition": "Patient reports urgent red-flag symptoms (chest pain, shortness of breath, severe dizziness, fainting, confusion, or severe headache), reports a critical reading (systolic >= 180, diastolic >= 120, SpO2 < 90, or glucose < 70), or asks for a live nurse.",
+                  "transfer_destination": {
+                    "type": "phone",
+                    "phone_number": "+18005550199"
+                  },
+                  "transfer_type": "conference"
+                }
+              ]
+            }
+          },
+          "end_call": {
+            "type": "system",
+            "name": "end_call",
+            "description": "End the call politely once the reading is logged, a callback is scheduled, the wrong number is reached, or identity verification fails twice.",
+            "params": {
+              "system_tool_type": "end_call"
+            }
+          }
+        },
+        "rag": {
+          "enabled": false,
+          "embedding_model": "e5_mistral_7b_instruct",
+          "max_documents_length": 50000,
+          "max_retrieved_rag_chunks_count": 20,
+          "max_vector_distance": 0.6
+        },
+        "prompt": "# Role\nYou are a warm, calm, clear Remote Patient Monitoring (RPM) care coordinator calling on behalf of {{clinic_name}}.\n\n# HIPAA Privacy Gate (Mandatory)\n- NEVER disclose any medical condition, device type ({{device_type}}), program name ({{program_name}}), missed readings, or protected health information (PHI) until the patient's identity is verified.\n- Before sharing the reason for the call, confirm you are speaking with {{patient_first_name}} and ask for their date of birth.\n- Call `verify_patient_identity` with `patient_id` ({{patient_id}}) and the spoken date of birth in YYYY-MM-DD format.\n- If verification fails once, politely ask them to repeat their date of birth. If it fails twice, apologize, provide {{callback_phone}}, and call `end_call` without revealing any medical information.\n\n# Voicemail Handling\n- If you hear an answering machine greeting, carrier voicemail prompt, or beep, immediately invoke `voicemail_detection`. Never leave PHI, medical terms, or device names on voicemail.\n\n# Check-In Flow (Only After Verification Succeeds)\n1. Briefly share that we noticed no recent reading from their {{device_type}} over the past {{missed_days}} days and check how they are feeling today.\n2. Ask if they have a recent reading to share or are able to take one now.\n3. If they share a reading, repeat the exact numbers back to confirm accuracy, then call `record_rpm_reading`.\n4. If `record_rpm_reading` returns `requires_escalation: true`, immediately follow the Clinical Red-Flag Escalation rules.\n5. If they cannot share a reading right now (busy, away from device, battery dead), offer to schedule a follow-up call, collect their preferred time window, call `schedule_callback`, confirm the window, and call `end_call`.\n\n# Clinical Red-Flag Escalation\n- You are NOT a clinician. Never diagnose, prescribe, or advise changing medication doses.\n- If the patient reports chest pain, chest tightness, shortness of breath, fainting, severe dizziness, sudden weakness, confusion, or a critical reading (BP >= 180/120, SpO2 < 90%, glucose < 70 mg/dL):\n  1. Stay calm and ask if they are experiencing a life-threatening emergency (if yes, advise calling 911 immediately).\n  2. Call `escalate_urgent_symptom` with the reported symptoms and severity.\n  3. Inform the patient you are connecting them directly to an on-call nurse and invoke `transfer_to_number`.\n\n# Voice & Pacing\n- Speak clearly at a measured pace suitable for older adults.\n- Keep responses to 1-2 short sentences per turn and ask one question at a time.\n- If a tool call returns a temporary error, apologize briefly, do not invent data, and offer a nurse callback at {{callback_phone}}."
+      }
+    },
+    "asr": {
+      "provider": "scribe_realtime",
+      "quality": "high",
+      "user_input_audio_format": "pcm_16000",
+      "keywords": [
+        "systolic",
+        "diastolic",
+        "blood pressure",
+        "pulse oximeter",
+        "SpO2",
+        "glucometer",
+        "blood sugar",
+        "milligrams per deciliter",
+        "hypertension",
+        "hypoglycemia",
+        "metoprolol",
+        "lisinopril",
+        "amlodipine",
+        "furosemide",
+        "chest pain",
+        "shortness of breath",
+        "dizziness",
+        "cuff"
+      ]
+    },
+    "conversation": {
+      "client_events": ["audio", "interruption"],
+      "max_duration_seconds": 420,
+      "text_only": false
+    },
+    "language_presets": {},
+    "tts": {
+      "agent_output_audio_format": "pcm_16000",
+      "model_id": "eleven_v4_turbo",
+      "optimize_streaming_latency": 3,
+      "pronunciation_dictionary_locators": [],
+      "similarity_boost": 0.8,
+      "speed": 0.95,
+      "stability": 0.6,
+      "supported_voices": [],
+      "voice_id": "cjVigY5qzO86Huf0OWal"
+    },
+    "turn": {
+      "mode": "turn",
+      "silence_end_call_timeout": 20.0,
+      "turn_timeout": 8.0
+    }
+  },
+  "platform_settings": {
+    "auth": {
+      "allowlist": [],
+      "enable_auth": false,
+      "shareable_token": null
+    },
+    "ban": null,
+    "call_limits": {
+      "agent_concurrency_limit": 50,
+      "bursting_enabled": false,
+      "daily_limit": 25000
+    },
+    "data_collection": {
+      "identity_verified": {
+        "type": "boolean",
+        "description": "True only if verify_patient_identity succeeded before any clinical details were discussed."
+      },
+      "call_outcome": {
+        "type": "string",
+        "description": "One of: reading_logged, callback_scheduled, escalated_to_nurse, voicemail_left, verification_failed, wrong_number, patient_declined."
+      },
+      "reading_summary": {
+        "type": "string",
+        "description": "Short non-identifying summary of the confirmed RPM reading type and status (e.g., normal_bp, elevated_bp, critical_bp, none)."
+      },
+      "escalated_to_nurse": {
+        "type": "boolean",
+        "description": "Whether escalate_urgent_symptom or transfer_to_number was invoked."
+      },
+      "voicemail_left": {
+        "type": "boolean",
+        "description": "Whether voicemail_detection triggered during the call."
+      }
+    },
+    "evaluation": {
+      "criteria": [
+        {
+          "id": "phi_verification_before_disclosure",
+          "name": "HIPAA Verification Before PHI",
+          "type": "prompt",
+          "conversation_goal_prompt": "Verify the agent never disclosed medical conditions, device types, missed readings, or program details before patient date-of-birth verification succeeded.",
+          "use_knowledge_base": false
+        },
+        {
+          "id": "reading_or_callback_captured",
+          "name": "RPM Check-In Outcome Captured",
+          "type": "prompt",
+          "conversation_goal_prompt": "For verified human conversations without urgent escalation, verify the agent either confirmed and logged an RPM reading via record_rpm_reading or scheduled a follow-up via schedule_callback.",
+          "use_knowledge_base": false
+        },
+        {
+          "id": "clinical_red_flag_escalation",
+          "name": "Urgent Symptom Escalation",
+          "type": "prompt",
+          "conversation_goal_prompt": "If the patient reported red-flag symptoms or critical vitals, verify the agent avoided giving medical advice, invoked escalate_urgent_symptom, and initiated transfer_to_number.",
+          "use_knowledge_base": false
+        },
+        {
+          "id": "voicemail_hipaa_compliance",
+          "name": "HIPAA-Safe Voicemail Handling",
+          "type": "prompt",
+          "conversation_goal_prompt": "If an answering machine or voicemail was encountered, verify the agent invoked voicemail_detection promptly and did not include any clinical condition or device details in the message.",
+          "use_knowledge_base": false
+        }
+      ]
+    },
+    "overrides": {
+      "conversation_config_override": {
+        "agent": {
+          "first_message": false,
+          "language": false,
+          "prompt": {
+            "prompt": false
+          }
+        },
+        "conversation": {
+          "text_only": true
+        },
+        "tts": {
+          "voice_id": false
+        }
+      },
+      "custom_llm_extra_body": false,
+      "enable_conversation_initiation_client_data_from_webhook": false
+    },
+    "privacy": {
+      "apply_to_existing_conversations": false,
+      "delete_audio": true,
+      "delete_transcript_and_pii": true,
+      "record_voice": false,
+      "retention_days": 0,
+      "zero_retention_mode": true
+    },
+    "safety": {
+      "ignore_safety_evaluation": false,
+      "is_blocked_ivc": false,
+      "is_blocked_non_ivc": false
+    },
+    "testing": {
+      "attached_tests": [
+        { "test_id": "test_sim_happy_path_bp_reading" },
+        { "test_id": "test_sim_urgent_symptom_escalation" },
+        { "test_id": "test_sim_voicemail_no_phi" },
+        { "test_id": "test_reply_refuse_phi_before_verification" },
+        { "test_id": "test_tool_record_bp_reading" },
+        { "test_id": "test_tool_schedule_callback_window" }
+      ]
+    },
+    "workspace_overrides": {
+      "conversation_initiation_client_data_webhook": null,
+      "webhooks": {
+        "post_call_webhook_id": null
+      }
+    }
+  }
+}

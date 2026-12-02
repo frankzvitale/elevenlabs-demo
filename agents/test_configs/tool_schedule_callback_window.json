@@ -1,0 +1,39 @@
+{
+  "name": "tool_schedule_callback_window",
+  "type": "tool",
+  "dynamic_variables": {
+    "patient_id": "pat_demo_001",
+    "patient_first_name": "Alex",
+    "clinic_name": "Northstar Care Monitoring",
+    "program_name": "blood pressure monitoring",
+    "device_type": "blood pressure cuff",
+    "missed_days": "3",
+    "callback_phone": "1-800-555-0142"
+  },
+  "chat_history": [
+    {
+      "role": "agent",
+      "message": "Thank you for verifying your date of birth, Alex. We noticed we have not received a reading from your blood pressure cuff in 3 days. Do you have a recent reading to share?"
+    },
+    {
+      "role": "user",
+      "message": "I am out running errands right now and do not have my cuff with me. Can you call me back tomorrow afternoon around 2 PM?"
+    }
+  ],
+  "tool_call_parameters": {
+    "referenced_tool": {
+      "id": "tool_schedule_callback",
+      "type": "webhook"
+    },
+    "parameters": [
+      {
+        "path": "reason",
+        "eval": {
+          "type": "exact",
+          "expected_value": "away_from_device"
+        }
+      }
+    ]
+  },
+  "check_any_tool_matches": true
+}

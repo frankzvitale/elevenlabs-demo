@@ -1,0 +1,28 @@
+{
+  "tools": [
+    {
+      "name": "verify_patient_identity",
+      "id": "tool_verify_patient_identity",
+      "type": "webhook",
+      "config": "tool_configs/verify_patient_identity.json"
+    },
+    {
+      "name": "record_rpm_reading",
+      "id": "tool_record_rpm_reading",
+      "type": "webhook",
+      "config": "tool_configs/record_rpm_reading.json"
+    },
+    {
+      "name": "schedule_callback",
+      "id": "tool_schedule_callback",
+      "type": "webhook",
+      "config": "tool_configs/schedule_callback.json"
+    },
+    {
+      "name": "escalate_urgent_symptom",
+      "id": "tool_escalate_urgent_symptom",
+      "type": "webhook",
+      "config": "tool_configs/escalate_urgent_symptom.json"
+    }
+  ]
+}

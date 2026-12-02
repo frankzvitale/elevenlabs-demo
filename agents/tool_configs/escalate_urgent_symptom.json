@@ -1,0 +1,36 @@
+{
+  "type": "webhook",
+  "name": "escalate_urgent_symptom",
+  "description": "Log an urgent clinical red-flag symptom or critical vital reading for immediate on-call nurse triage before transferring the call.",
+  "response_timeout_secs": 8,
+  "disable_interruptions": true,
+  "api_schema": {
+    "url": "https://rpm-voice.example.com/webhooks/tools/escalate-symptom",
+    "method": "POST",
+    "content_type": "application/json",
+    "request_headers": {
+      "X-RPM-Tool-Token": {
+        "secret_id": "rpm_tool_webhook_token"
+      }
+    },
+    "request_body_schema": {
+      "type": "object",
+      "required": ["patient_id", "severity", "symptoms_summary"],
+      "properties": {
+        "patient_id": {
+          "type": "string",
+          "dynamic_variable": "patient_id"
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["urgent", "critical"],
+          "description": "Clinical urgency level based on reported symptoms or vital thresholds."
+        },
+        "symptoms_summary": {
+          "type": "string",
+          "description": "Concise factual summary of patient-reported symptoms or critical reading without making a diagnosis."
+        }
+      }
+    }
+  }
+}

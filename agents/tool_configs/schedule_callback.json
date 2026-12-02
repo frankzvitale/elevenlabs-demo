@@ -1,0 +1,36 @@
+{
+  "type": "webhook",
+  "name": "schedule_callback",
+  "description": "Schedule a follow-up RPM check-in call when the patient cannot share a reading now.",
+  "response_timeout_secs": 8,
+  "disable_interruptions": false,
+  "api_schema": {
+    "url": "https://rpm-voice.example.com/webhooks/tools/schedule-callback",
+    "method": "POST",
+    "content_type": "application/json",
+    "request_headers": {
+      "X-RPM-Tool-Token": {
+        "secret_id": "rpm_tool_webhook_token"
+      }
+    },
+    "request_body_schema": {
+      "type": "object",
+      "required": ["patient_id", "preferred_window", "reason"],
+      "properties": {
+        "patient_id": {
+          "type": "string",
+          "dynamic_variable": "patient_id"
+        },
+        "preferred_window": {
+          "type": "string",
+          "description": "Requested callback date/time window in plain language or ISO format (e.g., tomorrow 14:00-16:00)."
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["busy", "away_from_device", "device_issue", "prefers_later"],
+          "description": "Reason the patient could not provide a reading during this call."
+        }
+      }
+    }
+  }
+}
