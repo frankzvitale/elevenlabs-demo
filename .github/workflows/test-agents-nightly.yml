@@ -1,0 +1,46 @@
+---
+name: test-agents-nightly
+
+"on":
+  schedule:
+    - cron: "0 11 * * *" # Daily 11:00 UTC (06:00 EST / 07:00 EDT)
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-evals:
+    name: Synthetic ElevenLabs agent evaluations
+    env:
+      NIX_CONFIG: "access-tokens = github.com=${{ github.token }}"
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+        with:
+          enable_kvm: false
+      - name: Verify offline agent contract
+        run: nix build --no-link --no-update-lock-file path:.#checks.x86_64-linux.agents-contract
+      - name: Build pinned elevenlabs-cli
+        run: nix build --no-update-lock-file --out-link result-cli path:.#elevenlabs-cli
+      - name: Run live ElevenLabs test suite when API key is configured
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+        run: |
+          if [[ -z "${ELEVENLABS_API_KEY:-}" ]]; then
+            echo "ELEVENLABS_API_KEY secret is not configured; skipped live synthetic suite."
+            exit 0
+          fi
+          export PATH="$PWD/result-cli/bin:$PATH"
+          cd agents
+          elevenlabs agents test rpm-patient-checkin
