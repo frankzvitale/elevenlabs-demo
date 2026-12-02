@@ -54,6 +54,22 @@ func TestToolAuthAndVerifyPatient(t *testing.T) {
 		t.Fatalf("expected 401, got %d", unauth.Code)
 	}
 
+	// Scheme-less Authorization header must be rejected; empty configured token must fail closed.
+	rawAuthReq := httptest.NewRequestWithContext(context.Background(), http.MethodPost, PathVerifyPatient, bytes.NewReader([]byte(`{}`)))
+	rawAuthReq.Header.Set("Authorization", "secret-token")
+	rawAuthRec := httptest.NewRecorder()
+	mux.ServeHTTP(rawAuthRec, rawAuthReq)
+	if rawAuthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for scheme-less Authorization header, got %d", rawAuthRec.Code)
+	}
+
+	emptyAuthMux := http.NewServeMux()
+	NewHandler(nil, "").Register(emptyAuthMux)
+	emptyAuthRec := postToolJSON(t, emptyAuthMux, PathVerifyPatient, "", map[string]any{})
+	if emptyAuthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when authToken is empty (fail-closed), got %d", emptyAuthRec.Code)
+	}
+
 	okRec := postToolJSON(t, mux, PathVerifyPatient, "secret-token", map[string]any{
 		"patient_id":    "pat_demo_001",
 		"date_of_birth": "1958-04-12",

@@ -100,7 +100,7 @@ func (d *Dialer) filterEligiblePatients(
 	for _, pat := range patients {
 		if pat.DNCOptOut {
 			summary.SkippedDNC++
-			if err := d.recordAttempt(ctx, pat.ID, "", "", "skipped_dnc", "patient opted out of automated calls", now); err != nil {
+			if _, err := d.recordSkip(ctx, pat.ID, "skipped_dnc", "patient opted out of automated calls", now); err != nil {
 				return nil, err
 			}
 			continue
@@ -108,7 +108,7 @@ func (d *Dialer) filterEligiblePatients(
 		allowed, reason := d.withinCallingWindow(pat.Timezone, now)
 		if !allowed {
 			summary.SkippedQuietHours++
-			if err := d.recordAttempt(ctx, pat.ID, "", "", "skipped_quiet_hours", reason, now); err != nil {
+			if _, err := d.recordSkip(ctx, pat.ID, "skipped_quiet_hours", reason, now); err != nil {
 				return nil, err
 			}
 			continue
@@ -174,15 +174,7 @@ func (d *Dialer) runWorker(ctx context.Context, jobs <-chan store.Patient, state
 		now := d.opts.Now()
 		// Re-check calling window at dispatch time so long paced campaigns never cross into quiet hours.
 		if allowed, reason := d.withinCallingWindow(pat.Timezone, now); !allowed {
-			attempt := store.OutboundAttempt{
-				ID:            "att_" + uuid.NewString()[:8],
-				PatientID:     pat.ID,
-				AgentID:       d.opts.AgentID,
-				Status:        "skipped_quiet_hours",
-				FailureReason: reason,
-				AttemptedAt:   now,
-			}
-			err := d.store.RecordOutboundAttempt(ctx, attempt)
+			attempt, err := d.recordSkip(ctx, pat.ID, "skipped_quiet_hours", reason, now)
 			state.record(attempt, err)
 			continue
 		}
@@ -291,19 +283,18 @@ func (d *Dialer) withinCallingWindow(tzName string, now time.Time) (bool, string
 	return true, ""
 }
 
-func (d *Dialer) recordAttempt(
+func (d *Dialer) recordSkip(
 	ctx context.Context,
-	patientID, convID, callSID, status, reason string,
+	patientID, status, reason string,
 	ts time.Time,
-) error {
-	return d.store.RecordOutboundAttempt(ctx, store.OutboundAttempt{
-		ID:             "att_" + uuid.NewString()[:8],
-		PatientID:      patientID,
-		AgentID:        d.opts.AgentID,
-		ConversationID: convID,
-		CallSID:        callSID,
-		Status:         status,
-		FailureReason:  reason,
-		AttemptedAt:    ts,
-	})
+) (store.OutboundAttempt, error) {
+	attempt := store.OutboundAttempt{
+		ID:            "att_" + uuid.NewString()[:8],
+		PatientID:     patientID,
+		AgentID:       d.opts.AgentID,
+		Status:        status,
+		FailureReason: reason,
+		AttemptedAt:   ts,
+	}
+	return attempt, d.store.RecordOutboundAttempt(ctx, attempt)
 }

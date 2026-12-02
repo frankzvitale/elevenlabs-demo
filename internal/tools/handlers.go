@@ -59,17 +59,23 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if h.authToken != "" {
-			got := r.Header.Get("X-RPM-Tool-Token")
-			if got == "" {
-				got = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if h.authToken == "" {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error": "tool authentication token is not configured",
+			})
+			return
+		}
+		got := r.Header.Get("X-RPM-Tool-Token")
+		if got == "" {
+			if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+				got = bearer
 			}
-			if subtle.ConstantTimeCompare([]byte(got), []byte(h.authToken)) != 1 {
-				writeJSON(w, http.StatusUnauthorized, map[string]any{
-					"error": "unauthorized tool request",
-				})
-				return
-			}
+		}
+		if subtle.ConstantTimeCompare([]byte(got), []byte(h.authToken)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error": "unauthorized tool request",
+			})
+			return
 		}
 		next(w, r)
 	}

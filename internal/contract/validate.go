@@ -103,9 +103,15 @@ type toolMockOverride struct {
 	IsError    bool   `json:"is_error"`
 }
 
+type chatHistoryTurn struct {
+	Role           string `json:"role"`
+	TimeInCallSecs *int   `json:"time_in_call_secs"`
+}
+
 type testConfig struct {
 	Name              string                        `json:"name"`
 	Type              string                        `json:"type"`
+	ChatHistory       []chatHistoryTurn             `json:"chat_history"`
 	SuccessCondition  string                        `json:"success_condition"`
 	SuccessConditions []string                      `json:"success_conditions"`
 	ToolMockOverrides map[string][]toolMockOverride `json:"tool_mock_overrides"`
@@ -241,6 +247,11 @@ func (v *workspaceValidator) validateTestConfig(entry registryEntry) {
 	case "tool":
 	default:
 		v.addError("test %q has unsupported type %q", entry.Name, tc.Type)
+	}
+	for idx, turn := range tc.ChatHistory {
+		if turn.TimeInCallSecs == nil {
+			v.addError("test %q chat_history[%d] missing required time_in_call_secs", entry.Name, idx)
+		}
 	}
 }
 

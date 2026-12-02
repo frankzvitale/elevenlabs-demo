@@ -110,14 +110,14 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := cfg.ValidateForServe(); err != nil {
-		return err
-	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := fs.String("addr", cfg.ListenAddr, "HTTP listen address")
 	dbPath := fs.String("db", cfg.DBPath, "SQLite database path")
 	seed := fs.Bool("seed", false, "seed synthetic demo patients on startup")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := cfg.ValidateForServe(); err != nil {
 		return err
 	}
 
@@ -344,12 +344,15 @@ func writeTriageList(
 	format string,
 	stdout io.Writer,
 ) error {
-	queryLimit := limit
+	var (
+		records []store.CallRecord
+		err     error
+	)
 	if anomaliesOnly {
-		// Fetch full window before filtering so older anomalies aren't hidden behind recent normal calls.
-		queryLimit = 100000
+		records, err = st.ListAllCallRecords(ctx)
+	} else {
+		records, err = st.ListCallRecords(ctx, limit)
 	}
-	records, err := st.ListCallRecords(ctx, queryLimit)
 	if err != nil {
 		return err
 	}
@@ -406,7 +409,7 @@ func runReport(ctx context.Context, args []string, stdout io.Writer) error {
 		_, _ = fmt.Fprint(stdout, out)
 		return nil
 	case "csv":
-		recs, listErr := st.ListCallRecords(ctx, 100000)
+		recs, listErr := st.ListAllCallRecords(ctx)
 		if listErr != nil {
 			return listErr
 		}

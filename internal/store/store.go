@@ -591,12 +591,21 @@ func (s *Store) GetCallRecord(ctx context.Context, conversationID string) (CallR
 	return r, nil
 }
 
-// ListCallRecords returns recent call records ordered newest first.
+// ListCallRecords returns up to limit recent call records ordered newest first.
 func (s *Store) ListCallRecords(ctx context.Context, limit int) ([]CallRecord, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT "+callRecordColumns+" FROM call_records ORDER BY received_at DESC, conversation_id ASC LIMIT ?", limit)
+	return s.queryCallRecords(ctx, "SELECT "+callRecordColumns+" FROM call_records ORDER BY received_at DESC, conversation_id ASC LIMIT ?", limit)
+}
+
+// ListAllCallRecords returns all stored call records ordered newest first without truncation.
+func (s *Store) ListAllCallRecords(ctx context.Context) ([]CallRecord, error) {
+	return s.queryCallRecords(ctx, "SELECT "+callRecordColumns+" FROM call_records ORDER BY received_at DESC, conversation_id ASC")
+}
+
+func (s *Store) queryCallRecords(ctx context.Context, query string, args ...any) ([]CallRecord, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list call records: %w", err)
 	}
@@ -682,7 +691,7 @@ func (s *Store) InsertEscalation(ctx context.Context, esc Escalation) error {
 
 // QueryReportSummary computes operational voice AI KPIs across stored call records.
 func (s *Store) QueryReportSummary(ctx context.Context) (ReportSummary, error) {
-	records, err := s.ListCallRecords(ctx, 100000)
+	records, err := s.ListAllCallRecords(ctx)
 	if err != nil {
 		return ReportSummary{}, err
 	}
@@ -713,7 +722,7 @@ func (a *reportAccumulator) add(r CallRecord) {
 	a.summary.EvalPassed += r.EvalPassedCount
 	a.summary.EvalTotal += r.EvalTotalCount
 
-	if r.EventType == "call_initiation_failure" || r.Status == "failed" {
+	if r.EventType == "call_initiation_failure" {
 		a.addFailure(r.FailureReason)
 		return
 	}

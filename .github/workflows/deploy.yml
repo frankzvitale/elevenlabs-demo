@@ -100,6 +100,8 @@ jobs:
           if [[ -n "${BACKEND_HEALTHCHECK_URL:-}" ]]; then
             curl -fsS --max-time 10 "${BACKEND_HEALTHCHECK_URL%/}/healthz" > /dev/null
           fi
+          elevenlabs tools push
+          elevenlabs tests push
           push_args=(agents push --version-description "ci:${GIT_SHA}")
           if [[ -n "${AGENT_BRANCH:-}" ]]; then
             push_args+=(--branch "$AGENT_BRANCH")

@@ -59,8 +59,10 @@ and ElevenLabs test suite on a branch:
 # 2. Run the local offline Gate (checks HIPAA voicemail guardrails + graph)
 devenv test
 
-# 3. Push to a staging branch and execute the ElevenLabs test suite
+# 3. Push tools, tests, and agent branch, then execute the ElevenLabs test suite
 cd agents
+elevenlabs tools push
+elevenlabs tests push
 elevenlabs agents push --branch tune-voicemail-asr \
   --version-description "tune AMD description and add ASR keywords"
 elevenlabs agents test rpm-patient-checkin

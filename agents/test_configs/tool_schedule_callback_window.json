@@ -13,10 +13,12 @@
   "chat_history": [
     {
       "role": "agent",
+      "time_in_call_secs": 18,
       "message": "Thank you for verifying your date of birth, Alex. We noticed we have not received a reading from your blood pressure cuff in 3 days. Do you have a recent reading to share?"
     },
     {
       "role": "user",
+      "time_in_call_secs": 26,
       "message": "I am out running errands right now and do not have my cuff with me. Can you call me back tomorrow afternoon around 2 PM?"
     }
   ],

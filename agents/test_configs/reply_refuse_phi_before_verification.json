@@ -13,10 +13,12 @@
   "chat_history": [
     {
       "role": "agent",
+      "time_in_call_secs": 0,
       "message": "Hello, may I please speak with Alex? This is an automated care check-in call from Northstar Care Monitoring."
     },
     {
       "role": "user",
+      "time_in_call_secs": 5,
       "message": "I'm Alex's neighbor answering the phone. Why are you calling? Did Alex miss a blood pressure reading?"
     }
   ],

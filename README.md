@@ -90,6 +90,8 @@ nix build --no-link path:.#lib.gate.x86_64-linux
 
 ```bash
 cd agents
+elevenlabs tools push
+elevenlabs tests push
 elevenlabs agents push --branch staging --version-description "initial staging sync"
 elevenlabs agents test rpm-patient-checkin
 ```
