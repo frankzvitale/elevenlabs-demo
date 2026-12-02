@@ -1,0 +1,31 @@
+.direnv/
+.devenv/
+.devenv.*/
+.devenv.flake.nix
+devenv.local.nix
+devenv.local.yaml
+.pre-commit-config.yaml
+/.prettierignore
+/.prettierrc.json
+/.yamllint
+/.rumdl.toml
+/tombi.toml
+/.editorconfig
+/.shellcheckrc
+/.golangci.yml
+.rumdl_cache/
+.claude/
+
+# Local runtime state and secrets.
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+/bin/
+coverage.out
+
+# Nix build output symlinks.
+result
+result-*
