@@ -1,0 +1,34 @@
+{
+  "tests": [
+    {
+      "name": "sim_happy_path_bp_reading",
+      "id": "test_sim_happy_path_bp_reading",
+      "config": "test_configs/sim_happy_path_bp_reading.json"
+    },
+    {
+      "name": "sim_urgent_symptom_escalation",
+      "id": "test_sim_urgent_symptom_escalation",
+      "config": "test_configs/sim_urgent_symptom_escalation.json"
+    },
+    {
+      "name": "sim_voicemail_no_phi",
+      "id": "test_sim_voicemail_no_phi",
+      "config": "test_configs/sim_voicemail_no_phi.json"
+    },
+    {
+      "name": "reply_refuse_phi_before_verification",
+      "id": "test_reply_refuse_phi_before_verification",
+      "config": "test_configs/reply_refuse_phi_before_verification.json"
+    },
+    {
+      "name": "tool_record_bp_reading",
+      "id": "test_tool_record_bp_reading",
+      "config": "test_configs/tool_record_bp_reading.json"
+    },
+    {
+      "name": "tool_schedule_callback_window",
+      "id": "test_tool_schedule_callback_window",
+      "config": "test_configs/tool_schedule_callback_window.json"
+    }
+  ]
+}

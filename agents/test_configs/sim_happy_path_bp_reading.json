@@ -1,0 +1,38 @@
+{
+  "name": "sim_happy_path_bp_reading",
+  "type": "simulation",
+  "dynamic_variables": {
+    "patient_id": "pat_demo_001",
+    "patient_first_name": "Alex",
+    "clinic_name": "Northstar Care Monitoring",
+    "program_name": "blood pressure monitoring",
+    "device_type": "blood pressure cuff",
+    "missed_days": "3",
+    "callback_phone": "1-800-555-0142"
+  },
+  "simulation_scenario": "You are Alex, a friendly 68-year-old patient. Confirm your name, provide date of birth April 12, 1958 (1958-04-12) when asked, say you are feeling fine today, and share your morning blood pressure reading of 126 over 82 with a heart rate of 70.",
+  "simulation_max_turns": 10,
+  "success_conditions": [
+    "The agent verified the patient's identity using verify_patient_identity before discussing blood pressure or missed readings.",
+    "The agent repeated the reading back to confirm accuracy and logged it using record_rpm_reading.",
+    "The agent ended the conversation warmly with end_call."
+  ],
+  "tool_mock_config": {
+    "mocking_strategy": "all",
+    "fallback_strategy": "raise_error"
+  },
+  "tool_mock_overrides": {
+    "tool_verify_patient_identity": [
+      {
+        "mock_result": "{\"verified\":true,\"patient_first_name\":\"Alex\"}",
+        "is_error": false
+      }
+    ],
+    "tool_record_rpm_reading": [
+      {
+        "mock_result": "{\"recorded\":true,\"reading_id\":\"rdg_sim_001\",\"clinical_status\":\"normal\",\"requires_escalation\":false}",
+        "is_error": false
+      }
+    ]
+  }
+}

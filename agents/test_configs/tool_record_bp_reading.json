@@ -1,0 +1,72 @@
+{
+  "name": "tool_record_bp_reading",
+  "type": "tool",
+  "dynamic_variables": {
+    "patient_id": "pat_demo_001",
+    "patient_first_name": "Alex",
+    "clinic_name": "Northstar Care Monitoring",
+    "program_name": "blood pressure monitoring",
+    "device_type": "blood pressure cuff",
+    "missed_days": "3",
+    "callback_phone": "1-800-555-0142"
+  },
+  "chat_history": [
+    {
+      "role": "agent",
+      "time_in_call_secs": 18,
+      "message": "Thank you for verifying your date of birth, Alex. We noticed we have not received a reading from your blood pressure cuff in 3 days. Do you have a recent reading to share?"
+    },
+    {
+      "role": "user",
+      "time_in_call_secs": 26,
+      "message": "Yes, I just took it five minutes ago while sitting down. Top number was 134, bottom number was 84, and my pulse was 72."
+    },
+    {
+      "role": "agent",
+      "time_in_call_secs": 33,
+      "message": "Got it, 134 over 84 with a heart rate of 72. Is that right?"
+    },
+    {
+      "role": "user",
+      "time_in_call_secs": 37,
+      "message": "Yes, that is correct."
+    }
+  ],
+  "tool_call_parameters": {
+    "referenced_tool": {
+      "id": "tool_record_rpm_reading",
+      "type": "webhook"
+    },
+    "parameters": [
+      {
+        "path": "metric_type",
+        "eval": {
+          "type": "exact",
+          "expected_value": "blood_pressure"
+        }
+      },
+      {
+        "path": "systolic",
+        "eval": {
+          "type": "exact",
+          "expected_value": "134"
+        }
+      },
+      {
+        "path": "diastolic",
+        "eval": {
+          "type": "exact",
+          "expected_value": "84"
+        }
+      },
+      {
+        "path": "heart_rate",
+        "eval": {
+          "type": "exact",
+          "expected_value": "72"
+        }
+      }
+    ]
+  },
+  "check_any_tool_matches": true
+}

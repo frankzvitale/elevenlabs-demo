@@ -1,0 +1,110 @@
+---
+name: deploy
+
+"on":
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: ElevenLabs agent branch to push (blank targets default branch)
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: Validate and dry-run push without mutating ElevenLabs
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-container:
+    name: Build OCI container image
+    env:
+      NIX_CONFIG: "access-tokens = github.com=${{ github.token }}"
+    permissions:
+      contents: read
+      packages: write # Publish OCI container image to GHCR when ENABLE_GHCR_PUSH is true.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+        with:
+          enable_kvm: false
+      - name: Build OCI image with Nix
+        run: nix build --no-update-lock-file --out-link result-container path:.#container
+      - name: Push OCI image to GHCR when enabled
+        env:
+          ENABLE_GHCR_PUSH: ${{ vars.ENABLE_GHCR_PUSH }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          if [[ "${ENABLE_GHCR_PUSH:-false}" != "true" ]]; then
+            echo "ENABLE_GHCR_PUSH is not true; verified OCI build only."
+            exit 0
+          fi
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          loaded=$(docker load < result-container | awk '/Loaded image:/ { print $3 }')
+          docker tag "$loaded" "ghcr.io/frankzvitale/elevenlabs-rpm-voice:${IMAGE_TAG}"
+          docker push "$loaded"
+          docker push "ghcr.io/frankzvitale/elevenlabs-rpm-voice:${IMAGE_TAG}"
+
+  deploy-agents:
+    name: Sync ElevenLabs agents and run test suite
+    needs: build-container
+    env:
+      NIX_CONFIG: "access-tokens = github.com=${{ github.token }}"
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+        with:
+          enable_kvm: false
+      - name: Run offline agent contract Gate
+        run: nix build --no-link --no-update-lock-file path:.#checks.x86_64-linux.agents-contract
+      - name: Build pinned elevenlabs-cli
+        run: nix build --no-update-lock-file --out-link result-cli path:.#elevenlabs-cli
+      - name: Push agents and run attached tests
+        env:
+          BACKEND_HEALTHCHECK_URL: ${{ vars.BACKEND_HEALTHCHECK_URL }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          AGENT_BRANCH: ${{ inputs.branch }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          export PATH="$PWD/result-cli/bin:$PATH"
+          cd agents
+          if [[ -z "${ELEVENLABS_API_KEY:-}" || "${DRY_RUN:-false}" == "true" ]]; then
+            echo "Running offline validation only (dry_run=${DRY_RUN:-false}, api_key_set=$([[ -n "${ELEVENLABS_API_KEY:-}" ]] && echo yes || echo no))."
+            elevenlabs agents status
+            elevenlabs agents graph --format ascii
+            exit 0
+          fi
+          if [[ -n "${BACKEND_HEALTHCHECK_URL:-}" ]]; then
+            curl -fsS --max-time 10 "${BACKEND_HEALTHCHECK_URL%/}/healthz" > /dev/null
+          fi
+          elevenlabs tools push
+          elevenlabs tests push
+          push_args=(agents push --version-description "ci:${GIT_SHA}")
+          if [[ -n "${AGENT_BRANCH:-}" ]]; then
+            push_args+=(--branch "$AGENT_BRANCH")
+          fi
+          elevenlabs "${push_args[@]}"
+          elevenlabs agents test rpm-patient-checkin

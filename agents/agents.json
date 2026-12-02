@@ -1,0 +1,9 @@
+{
+  "agents": [
+    {
+      "name": "rpm-patient-checkin",
+      "id": "agent_rpm_patient_checkin",
+      "config": "agent_configs/rpm-patient-checkin.json"
+    }
+  ]
+}
