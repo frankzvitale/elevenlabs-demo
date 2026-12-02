@@ -73,6 +73,7 @@ in
   outputs = {
     go-sdk = goToolchain.package;
     elevenlabs-cli = elevenlabsCli;
+    rpm-voice = pkgs.callPackage ./pkgs/rpm-voice { };
   };
 
   treefmt = {
@@ -292,6 +293,26 @@ in
   };
 
   tasks = {
+    "agents:validate" = {
+      description = "Validate agents/ configs offline for HIPAA ZRM, no-PHI voicemail, and route parity";
+      exec = ''go run ./cmd/rpm-voice validate-agents --dir "$DEVENV_ROOT/agents"'';
+    };
+    "agents:graph" = {
+      description = "Print the local ElevenLabs agent, tool, and test dependency graph";
+      exec = ''cd "$DEVENV_ROOT/agents" && ${lib.getExe elevenlabsCli} agents graph --format ascii'';
+    };
+    "demo:simulate" = {
+      description = "Run the offline end-to-end RPM demo (tools, signed webhooks, mock dialer)";
+      exec = ''go run ./cmd/rpm-voice simulate --db "$DEVENV_ROOT/rpm-voice.db"'';
+    };
+    "demo:triage" = {
+      description = "List anomalous calls from the local SQLite store for Slack triage";
+      exec = ''go run ./cmd/rpm-voice triage --db "$DEVENV_ROOT/rpm-voice.db" --anomalies'';
+    };
+    "demo:report" = {
+      description = "Generate the Slack-ready Markdown KPI report from local SQLite";
+      exec = ''go run ./cmd/rpm-voice report --db "$DEVENV_ROOT/rpm-voice.db" --format markdown'';
+    };
     "nix:checks" = {
       exec = lib.getExe config.scripts.nix-checks.scriptPackage;
       after = [ "devenv:git-hooks:run" ];
@@ -302,6 +323,13 @@ in
     "check:devenv-lock" = lockPolicyCheck "devenv.lock" {
       NIX_FLAKE_CHECKER_CHECK_OWNER = "false";
       NIX_FLAKE_CHECKER_CHECK_SUPPORTED = "false";
+    };
+  };
+
+  # Guard processes so `devenv test` never starts the process manager lifecycle.
+  processes = lib.optionalAttrs (!config.devenv.isTesting) {
+    rpm-voice = {
+      exec = ''exec go run ./cmd/rpm-voice serve --seed --addr "''${RPM_LISTEN_ADDR:-127.0.0.1:8080}" --db "''${RPM_DB_PATH:-$DEVENV_ROOT/rpm-voice.db}"'';
     };
   };
 
