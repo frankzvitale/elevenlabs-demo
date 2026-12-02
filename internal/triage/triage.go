@@ -173,40 +173,56 @@ func parseTranscriptTurns(transcriptJSON string) []transcriptTurn {
 	}
 	var out []transcriptTurn
 	for _, item := range raw {
-		role, _ := item["role"].(string)
-		msg, _ := item["message"].(string)
-		lat, _ := item["turn_latency_ms"].(float64)
-
-		var toolNames []string
-		if tcs, ok := item["tool_calls"].([]any); ok {
-			for _, tcRaw := range tcs {
-				if tc, ok := tcRaw.(map[string]any); ok {
-					if name, ok := tc["tool_name"].(string); ok && name != "" {
-						toolNames = append(toolNames, name)
-					}
-				}
-			}
+		if turn, ok := parseSingleTurn(item); ok {
+			out = append(out, turn)
 		}
-
-		summary := strings.TrimSpace(msg)
-		if len(toolNames) > 0 {
-			toolTag := "[tools: " + strings.Join(toolNames, ", ") + "]"
-			if summary == "" {
-				summary = toolTag
-			} else {
-				summary = summary + " " + toolTag
-			}
-		}
-		if summary == "" {
-			continue
-		}
-		out = append(out, transcriptTurn{
-			Role:      fallback(role, "unknown"),
-			LatencyMS: lat,
-			Summary:   summary,
-		})
 	}
 	return out
+}
+
+func parseSingleTurn(item map[string]any) (transcriptTurn, bool) {
+	role, _ := item["role"].(string)
+	msg, _ := item["message"].(string)
+	lat, _ := item["turn_latency_ms"].(float64)
+
+	summary := formatTurnSummary(strings.TrimSpace(msg), extractToolNames(item["tool_calls"]))
+	if summary == "" {
+		return transcriptTurn{}, false
+	}
+	return transcriptTurn{
+		Role:      fallback(role, "unknown"),
+		LatencyMS: lat,
+		Summary:   summary,
+	}, true
+}
+
+func extractToolNames(raw any) []string {
+	tcs, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	var names []string
+	for _, tcRaw := range tcs {
+		tc, ok := tcRaw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if name, ok := tc["tool_name"].(string); ok && name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func formatTurnSummary(msg string, toolNames []string) string {
+	if len(toolNames) == 0 {
+		return msg
+	}
+	toolTag := "[tools: " + strings.Join(toolNames, ", ") + "]"
+	if msg == "" {
+		return toolTag
+	}
+	return msg + " " + toolTag
 }
 
 func fallback(v, def string) string {

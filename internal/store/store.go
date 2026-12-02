@@ -712,69 +712,84 @@ func (s *Store) QueryReportSummary(ctx context.Context) (ReportSummary, error) {
 		return ReportSummary{}, err
 	}
 
-	summary := ReportSummary{
-		OutcomeCounts:       make(map[string]int),
-		FailureReasonCounts: make(map[string]int),
+	acc := reportAccumulator{
+		summary: ReportSummary{
+			OutcomeCounts:       make(map[string]int),
+			FailureReasonCounts: make(map[string]int),
+		},
 	}
-
-	var durationSum float64
-	var latencySum float64
-	var latencyCount int
-
 	for _, r := range records {
-		summary.TotalCalls++
-		summary.TotalToolCalls += r.ToolCallCount
-		summary.TotalToolErrors += r.ToolErrorCount
-		summary.EvalPassed += r.EvalPassedCount
-		summary.EvalTotal += r.EvalTotalCount
-
-		if r.EventType == "call_initiation_failure" || r.Status == "failed" {
-			summary.InitiationFailures++
-			reason := r.FailureReason
-			if reason == "" {
-				reason = "unknown"
-			}
-			summary.FailureReasonCounts[reason]++
-			continue
-		}
-
-		summary.CompletedCalls++
-		durationSum += r.CallDurationSecs
-		if r.AvgTurnLatencyMS > 0 {
-			latencySum += r.AvgTurnLatencyMS
-			latencyCount++
-		}
-		if r.P95TurnLatencyMS > summary.MaxP95TurnLatencyMS {
-			summary.MaxP95TurnLatencyMS = r.P95TurnLatencyMS
-		}
-		if r.VoicemailDetected {
-			summary.VoicemailCalls++
-			if r.SuspectedAMDFalsePositive {
-				summary.SuspectedAMDFalsePositive++
-			}
-		} else {
-			summary.HumanAnsweredCalls++
-		}
-		if r.IdentityVerified {
-			summary.VerifiedCalls++
-		}
-		if r.EscalatedToNurse {
-			summary.EscalatedCalls++
-		}
-		outcome := r.CallOutcome
-		if outcome == "" {
-			outcome = "unspecified"
-		}
-		summary.OutcomeCounts[outcome]++
+		acc.add(r)
 	}
+	return acc.finalize(), nil
+}
 
-	if summary.CompletedCalls > 0 {
-		summary.AvgDurationSecs = durationSum / float64(summary.CompletedCalls)
+type reportAccumulator struct {
+	summary      ReportSummary
+	durationSum  float64
+	latencySum   float64
+	latencyCount int
+}
+
+func (a *reportAccumulator) add(r CallRecord) {
+	a.summary.TotalCalls++
+	a.summary.TotalToolCalls += r.ToolCallCount
+	a.summary.TotalToolErrors += r.ToolErrorCount
+	a.summary.EvalPassed += r.EvalPassedCount
+	a.summary.EvalTotal += r.EvalTotalCount
+
+	if r.EventType == "call_initiation_failure" || r.Status == "failed" {
+		a.addFailure(r.FailureReason)
+		return
 	}
-	if latencyCount > 0 {
-		summary.AvgTurnLatencyMS = latencySum / float64(latencyCount)
+	a.addCompleted(r)
+}
+
+func (a *reportAccumulator) addFailure(reason string) {
+	a.summary.InitiationFailures++
+	if reason == "" {
+		reason = "unknown"
 	}
-	return summary, nil
+	a.summary.FailureReasonCounts[reason]++
+}
+
+func (a *reportAccumulator) addCompleted(r CallRecord) {
+	a.summary.CompletedCalls++
+	a.durationSum += r.CallDurationSecs
+	if r.AvgTurnLatencyMS > 0 {
+		a.latencySum += r.AvgTurnLatencyMS
+		a.latencyCount++
+	}
+	a.summary.MaxP95TurnLatencyMS = max(a.summary.MaxP95TurnLatencyMS, r.P95TurnLatencyMS)
+	if r.VoicemailDetected {
+		a.summary.VoicemailCalls++
+		if r.SuspectedAMDFalsePositive {
+			a.summary.SuspectedAMDFalsePositive++
+		}
+	} else {
+		a.summary.HumanAnsweredCalls++
+	}
+	if r.IdentityVerified {
+		a.summary.VerifiedCalls++
+	}
+	if r.EscalatedToNurse {
+		a.summary.EscalatedCalls++
+	}
+	outcome := r.CallOutcome
+	if outcome == "" {
+		outcome = "unspecified"
+	}
+	a.summary.OutcomeCounts[outcome]++
+}
+
+func (a *reportAccumulator) finalize() ReportSummary {
+	if a.summary.CompletedCalls > 0 {
+		a.summary.AvgDurationSecs = a.durationSum / float64(a.summary.CompletedCalls)
+	}
+	if a.latencyCount > 0 {
+		a.summary.AvgTurnLatencyMS = a.latencySum / float64(a.latencyCount)
+	}
+	return a.summary
 }
 
 func boolToInt(v bool) int {

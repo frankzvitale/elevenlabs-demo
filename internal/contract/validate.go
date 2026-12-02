@@ -127,7 +127,6 @@ var (
 // HIPAA guardrails, schema completeness, and Go tool webhook route parity.
 func ValidateWorkspace(agentsDir string) (ValidationReport, error) {
 	var report ValidationReport
-	registeredPaths := tools.RegisteredToolPaths()
 
 	var agentsReg agentsRegistry
 	if err := readJSONFile(filepath.Join(agentsDir, "agents.json"), &agentsReg); err != nil {
@@ -142,47 +141,74 @@ func ValidateWorkspace(agentsDir string) (ValidationReport, error) {
 		return report, fmt.Errorf("read tests.json: %w", err)
 	}
 
-	toolIDs := make(map[string]registryEntry, len(toolsReg.Tools))
-	for _, entry := range toolsReg.Tools {
+	toolIDs := validateTools(agentsDir, toolsReg.Tools, tools.RegisteredToolPaths(), &report)
+	testIDs := validateTests(agentsDir, testsReg.Tests, &report)
+	validateAgents(agentsDir, agentsReg.Agents, toolIDs, testIDs, &report)
+
+	return report, nil
+}
+
+func validateTools(
+	agentsDir string,
+	entries []registryEntry,
+	registeredPaths []string,
+	report *ValidationReport,
+) map[string]registryEntry {
+	toolIDs := make(map[string]registryEntry, len(entries))
+	for _, entry := range entries {
 		report.ToolsChecked++
 		if entry.ID == "" || entry.Config == "" {
 			report.Errors = append(report.Errors, fmt.Sprintf("tool %q missing id or config path", entry.Name))
 			continue
 		}
 		toolIDs[entry.ID] = entry
-		cfgPath := filepath.Join(agentsDir, entry.Config)
-		var tc toolConfig
-		if err := readJSONFile(cfgPath, &tc); err != nil {
-			report.Errors = append(report.Errors, fmt.Sprintf("tool %q config %s: %v", entry.Name, entry.Config, err))
-			continue
-		}
-		if tc.Type != "webhook" {
-			continue
-		}
-		parsed, err := url.Parse(tc.APISchema.URL)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-			report.Errors = append(report.Errors, fmt.Sprintf("tool %q has invalid HTTPS url %q", entry.Name, tc.APISchema.URL))
-			continue
-		}
-		if !slices.Contains(registeredPaths, parsed.Path) {
-			report.Errors = append(report.Errors, fmt.Sprintf(
-				"tool %q targets route %q which is not registered in backend (%v)",
-				entry.Name, parsed.Path, registeredPaths,
-			))
-		}
+		validateToolConfig(agentsDir, entry, registeredPaths, report)
 	}
+	return toolIDs
+}
 
-	testIDs := make(map[string]registryEntry, len(testsReg.Tests))
-	for _, entry := range testsReg.Tests {
+func validateToolConfig(
+	agentsDir string,
+	entry registryEntry,
+	registeredPaths []string,
+	report *ValidationReport,
+) {
+	var tc toolConfig
+	if err := readJSONFile(filepath.Join(agentsDir, entry.Config), &tc); err != nil {
+		report.Errors = append(report.Errors, fmt.Sprintf("tool %q config %s: %v", entry.Name, entry.Config, err))
+		return
+	}
+	if tc.Type != "webhook" {
+		return
+	}
+	parsed, err := url.Parse(tc.APISchema.URL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		report.Errors = append(report.Errors, fmt.Sprintf("tool %q has invalid HTTPS url %q", entry.Name, tc.APISchema.URL))
+		return
+	}
+	if !slices.Contains(registeredPaths, parsed.Path) {
+		report.Errors = append(report.Errors, fmt.Sprintf(
+			"tool %q targets route %q which is not registered in backend (%v)",
+			entry.Name, parsed.Path, registeredPaths,
+		))
+	}
+}
+
+func validateTests(
+	agentsDir string,
+	entries []registryEntry,
+	report *ValidationReport,
+) map[string]registryEntry {
+	testIDs := make(map[string]registryEntry, len(entries))
+	for _, entry := range entries {
 		report.TestsChecked++
 		if entry.ID == "" || entry.Config == "" {
 			report.Errors = append(report.Errors, fmt.Sprintf("test %q missing id or config path", entry.Name))
 			continue
 		}
 		testIDs[entry.ID] = entry
-		cfgPath := filepath.Join(agentsDir, entry.Config)
 		var tc testConfig
-		if err := readJSONFile(cfgPath, &tc); err != nil {
+		if err := readJSONFile(filepath.Join(agentsDir, entry.Config), &tc); err != nil {
 			report.Errors = append(report.Errors, fmt.Sprintf("test %q config %s: %v", entry.Name, entry.Config, err))
 			continue
 		}
@@ -190,71 +216,103 @@ func ValidateWorkspace(agentsDir string) (ValidationReport, error) {
 			report.Errors = append(report.Errors, fmt.Sprintf("test %q has unsupported type %q", entry.Name, tc.Type))
 		}
 	}
+	return testIDs
+}
 
-	if len(agentsReg.Agents) == 0 {
+func validateAgents(
+	agentsDir string,
+	entries []registryEntry,
+	toolIDs map[string]registryEntry,
+	testIDs map[string]registryEntry,
+	report *ValidationReport,
+) {
+	if len(entries) == 0 {
 		report.Errors = append(report.Errors, "agents.json defines zero agents")
+		return
 	}
-
-	for _, entry := range agentsReg.Agents {
+	for _, entry := range entries {
 		report.AgentsChecked++
-		cfgPath := filepath.Join(agentsDir, entry.Config)
-		rawBytes, err := os.ReadFile(cfgPath) // #nosec G304 -- path comes from checked-in agents.json inside agentsDir
-		if err != nil {
-			report.Errors = append(report.Errors, fmt.Sprintf("agent %q config %s: %v", entry.Name, entry.Config, err))
-			continue
-		}
-		if ssnPattern.Match(rawBytes) {
-			report.Errors = append(report.Errors, fmt.Sprintf("agent %q config contains SSN-like pattern", entry.Name))
-		}
+		validateAgentEntry(agentsDir, entry, toolIDs, testIDs, report)
+	}
+}
 
-		var ac agentConfig
-		if err := json.Unmarshal(rawBytes, &ac); err != nil {
-			report.Errors = append(report.Errors, fmt.Sprintf("parse agent %q: %v", entry.Name, err))
-			continue
-		}
-
-		if !ac.PlatformSettings.Privacy.ZeroRetentionMode {
-			report.Errors = append(report.Errors, fmt.Sprintf("agent %q must enable platform_settings.privacy.zero_retention_mode for HIPAA", entry.Name))
-		}
-
-		vm := ac.ConversationConfig.Agent.Prompt.BuiltInTools.VoicemailDetection
-		if vm == nil || vm.Params.SystemToolType != "voicemail_detection" {
-			report.Errors = append(report.Errors, fmt.Sprintf("agent %q missing built_in_tools.voicemail_detection", entry.Name))
-		} else {
-			lowerMsg := strings.ToLower(vm.Params.VoicemailMessage)
-			for _, term := range bannedVoicemailPHITerms {
-				if strings.Contains(lowerMsg, term) {
-					report.Errors = append(report.Errors, fmt.Sprintf(
-						"agent %q voicemail_message leaks clinical/PHI term %q",
-						entry.Name, term,
-					))
-				}
-			}
-		}
-
-		if len(ac.ConversationConfig.ASR.Keywords) == 0 {
-			report.Errors = append(report.Errors, fmt.Sprintf("agent %q must define ASR keywords for clinical transcription accuracy", entry.Name))
-		}
-		if len(ac.PlatformSettings.Evaluation.Criteria) == 0 {
-			report.Errors = append(report.Errors, fmt.Sprintf("agent %q must define at least one evaluation criterion", entry.Name))
-		}
-		if len(ac.PlatformSettings.Testing.AttachedTests) == 0 {
-			report.Errors = append(report.Errors, fmt.Sprintf("agent %q must attach at least one test", entry.Name))
-		}
-
-		for _, tid := range ac.ConversationConfig.Agent.Prompt.ToolIDs {
-			if _, ok := toolIDs[tid]; !ok {
-				report.Errors = append(report.Errors, fmt.Sprintf("agent %q references unknown tool_id %q", entry.Name, tid))
-			}
-		}
-		for _, attached := range ac.PlatformSettings.Testing.AttachedTests {
-			if _, ok := testIDs[attached.TestID]; !ok {
-				report.Errors = append(report.Errors, fmt.Sprintf("agent %q attaches unknown test_id %q", entry.Name, attached.TestID))
-			}
-		}
+func validateAgentEntry(
+	agentsDir string,
+	entry registryEntry,
+	toolIDs map[string]registryEntry,
+	testIDs map[string]registryEntry,
+	report *ValidationReport,
+) {
+	cfgPath := filepath.Join(agentsDir, entry.Config)
+	rawBytes, err := os.ReadFile(cfgPath) // #nosec G304 -- path comes from checked-in agents.json inside agentsDir
+	if err != nil {
+		report.Errors = append(report.Errors, fmt.Sprintf("agent %q config %s: %v", entry.Name, entry.Config, err))
+		return
+	}
+	if ssnPattern.Match(rawBytes) {
+		report.Errors = append(report.Errors, fmt.Sprintf("agent %q config contains SSN-like pattern", entry.Name))
 	}
 
-	return report, nil
+	var ac agentConfig
+	if err := json.Unmarshal(rawBytes, &ac); err != nil {
+		report.Errors = append(report.Errors, fmt.Sprintf("parse agent %q: %v", entry.Name, err))
+		return
+	}
+
+	validateAgentCompliance(entry.Name, ac, report)
+	validateAgentReferences(entry.Name, ac, toolIDs, testIDs, report)
+}
+
+func validateAgentCompliance(name string, ac agentConfig, report *ValidationReport) {
+	if !ac.PlatformSettings.Privacy.ZeroRetentionMode {
+		report.Errors = append(report.Errors, fmt.Sprintf("agent %q must enable platform_settings.privacy.zero_retention_mode for HIPAA", name))
+	}
+	validateVoicemailConfig(name, ac, report)
+	if len(ac.ConversationConfig.ASR.Keywords) == 0 {
+		report.Errors = append(report.Errors, fmt.Sprintf("agent %q must define ASR keywords for clinical transcription accuracy", name))
+	}
+	if len(ac.PlatformSettings.Evaluation.Criteria) == 0 {
+		report.Errors = append(report.Errors, fmt.Sprintf("agent %q must define at least one evaluation criterion", name))
+	}
+	if len(ac.PlatformSettings.Testing.AttachedTests) == 0 {
+		report.Errors = append(report.Errors, fmt.Sprintf("agent %q must attach at least one test", name))
+	}
+}
+
+func validateVoicemailConfig(name string, ac agentConfig, report *ValidationReport) {
+	vm := ac.ConversationConfig.Agent.Prompt.BuiltInTools.VoicemailDetection
+	if vm == nil || vm.Params.SystemToolType != "voicemail_detection" {
+		report.Errors = append(report.Errors, fmt.Sprintf("agent %q missing built_in_tools.voicemail_detection", name))
+		return
+	}
+	lowerMsg := strings.ToLower(vm.Params.VoicemailMessage)
+	for _, term := range bannedVoicemailPHITerms {
+		if strings.Contains(lowerMsg, term) {
+			report.Errors = append(report.Errors, fmt.Sprintf(
+				"agent %q voicemail_message leaks clinical/PHI term %q",
+				name, term,
+			))
+		}
+	}
+}
+
+func validateAgentReferences(
+	name string,
+	ac agentConfig,
+	toolIDs map[string]registryEntry,
+	testIDs map[string]registryEntry,
+	report *ValidationReport,
+) {
+	for _, tid := range ac.ConversationConfig.Agent.Prompt.ToolIDs {
+		if _, ok := toolIDs[tid]; !ok {
+			report.Errors = append(report.Errors, fmt.Sprintf("agent %q references unknown tool_id %q", name, tid))
+		}
+	}
+	for _, attached := range ac.PlatformSettings.Testing.AttachedTests {
+		if _, ok := testIDs[attached.TestID]; !ok {
+			report.Errors = append(report.Errors, fmt.Sprintf("agent %q attaches unknown test_id %q", name, attached.TestID))
+		}
+	}
 }
 
 func readJSONFile(path string, dst any) error {

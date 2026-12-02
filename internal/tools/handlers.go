@@ -200,55 +200,67 @@ func (h *Handler) handleRecordReading(w http.ResponseWriter, r *http.Request) {
 func classifyReading(req recordReadingRequest) (status string, escalate bool, err error) {
 	switch req.MetricType {
 	case "blood_pressure":
-		if req.Systolic == nil || req.Diastolic == nil {
-			return "", false, errors.New("systolic and diastolic are required for blood_pressure")
-		}
-		sys, dia := *req.Systolic, *req.Diastolic
-		if sys < 50 || sys > 300 || dia < 30 || dia > 200 {
-			return "", false, fmt.Errorf("blood pressure %d/%d out of plausible range", sys, dia)
-		}
-		switch {
-		case sys >= 180 || dia >= 120 || sys < 85:
-			return "critical", true, nil
-		case sys >= 140 || dia >= 90:
-			return "elevated", false, nil
-		default:
-			return "normal", false, nil
-		}
+		return classifyBloodPressure(req.Systolic, req.Diastolic)
 	case "spo2":
-		if req.SpO2Percent == nil {
-			return "", false, errors.New("spo2_percent is required for spo2")
-		}
-		spo2 := *req.SpO2Percent
-		if spo2 < 50 || spo2 > 100 {
-			return "", false, fmt.Errorf("spo2 %d out of plausible range", spo2)
-		}
-		switch {
-		case spo2 < 90:
-			return "critical", true, nil
-		case spo2 < 94:
-			return "elevated", false, nil
-		default:
-			return "normal", false, nil
-		}
+		return classifySpO2(req.SpO2Percent)
 	case "blood_glucose":
-		if req.GlucoseMgDL == nil {
-			return "", false, errors.New("glucose_mg_dl is required for blood_glucose")
-		}
-		g := *req.GlucoseMgDL
-		if g < 20 || g > 800 {
-			return "", false, fmt.Errorf("blood glucose %d out of plausible range", g)
-		}
-		switch {
-		case g < 70 || g >= 300:
-			return "critical", true, nil
-		case g >= 200:
-			return "elevated", false, nil
-		default:
-			return "normal", false, nil
-		}
+		return classifyBloodGlucose(req.GlucoseMgDL)
 	default:
 		return "", false, fmt.Errorf("unsupported metric_type %q", req.MetricType)
+	}
+}
+
+func classifyBloodPressure(systolic, diastolic *int) (string, bool, error) {
+	if systolic == nil || diastolic == nil {
+		return "", false, errors.New("systolic and diastolic are required for blood_pressure")
+	}
+	sys, dia := *systolic, *diastolic
+	if sys < 50 || sys > 300 || dia < 30 || dia > 200 {
+		return "", false, fmt.Errorf("blood pressure %d/%d out of plausible range", sys, dia)
+	}
+	switch {
+	case sys >= 180 || dia >= 120 || sys < 85:
+		return "critical", true, nil
+	case sys >= 140 || dia >= 90:
+		return "elevated", false, nil
+	default:
+		return "normal", false, nil
+	}
+}
+
+func classifySpO2(spo2Percent *int) (string, bool, error) {
+	if spo2Percent == nil {
+		return "", false, errors.New("spo2_percent is required for spo2")
+	}
+	spo2 := *spo2Percent
+	if spo2 < 50 || spo2 > 100 {
+		return "", false, fmt.Errorf("spo2 %d out of plausible range", spo2)
+	}
+	switch {
+	case spo2 < 90:
+		return "critical", true, nil
+	case spo2 < 94:
+		return "elevated", false, nil
+	default:
+		return "normal", false, nil
+	}
+}
+
+func classifyBloodGlucose(glucoseMgDL *int) (string, bool, error) {
+	if glucoseMgDL == nil {
+		return "", false, errors.New("glucose_mg_dl is required for blood_glucose")
+	}
+	g := *glucoseMgDL
+	if g < 20 || g > 800 {
+		return "", false, fmt.Errorf("blood glucose %d out of plausible range", g)
+	}
+	switch {
+	case g < 70 || g >= 300:
+		return "critical", true, nil
+	case g >= 200:
+		return "elevated", false, nil
+	default:
+		return "normal", false, nil
 	}
 }
 

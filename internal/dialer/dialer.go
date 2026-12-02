@@ -82,13 +82,26 @@ func (d *Dialer) DispatchPatients(ctx context.Context, patients []store.Patient)
 		return summary, nil
 	}
 
+	eligible, err := d.filterEligiblePatients(ctx, patients, &summary)
+	if err != nil || len(eligible) == 0 {
+		return summary, err
+	}
+
+	return d.dispatchEligible(ctx, eligible, summary)
+}
+
+func (d *Dialer) filterEligiblePatients(
+	ctx context.Context,
+	patients []store.Patient,
+	summary *RunSummary,
+) ([]store.Patient, error) {
 	var eligible []store.Patient
 	now := d.opts.Now()
 	for _, pat := range patients {
 		if pat.DNCOptOut {
 			summary.SkippedDNC++
 			if err := d.recordAttempt(ctx, pat.ID, "", "", "skipped_dnc", "patient opted out of automated calls", now); err != nil {
-				return summary, err
+				return nil, err
 			}
 			continue
 		}
@@ -96,20 +109,21 @@ func (d *Dialer) DispatchPatients(ctx context.Context, patients []store.Patient)
 		if !allowed {
 			summary.SkippedQuietHours++
 			if err := d.recordAttempt(ctx, pat.ID, "", "", "skipped_quiet_hours", reason, now); err != nil {
-				return summary, err
+				return nil, err
 			}
 			continue
 		}
 		eligible = append(eligible, pat)
 	}
-	if len(eligible) == 0 {
-		return summary, nil
-	}
+	return eligible, nil
+}
 
-	interval := time.Duration(float64(time.Second) / d.opts.RatePerSec)
-	if interval < time.Millisecond {
-		interval = time.Millisecond
-	}
+func (d *Dialer) dispatchEligible(
+	ctx context.Context,
+	eligible []store.Patient,
+	summary RunSummary,
+) (RunSummary, error) {
+	interval := max(time.Duration(float64(time.Second)/d.opts.RatePerSec), time.Millisecond)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -123,43 +137,62 @@ func (d *Dialer) DispatchPatients(ctx context.Context, patients []store.Patient)
 	workerCount := min(d.opts.Concurrency, len(eligible))
 	for range workerCount {
 		wg.Go(func() {
-			for pat := range jobs {
-				attempt := d.callWithRetries(ctx, pat)
-				mu.Lock()
-				if attempt.Status == "dispatched" {
-					summary.Dispatched++
-				} else {
-					summary.Failed++
-				}
-				if err := d.store.RecordOutboundAttempt(ctx, attempt); err != nil && firstErr == nil {
-					firstErr = err
-				}
-				mu.Unlock()
-			}
+			d.runWorker(ctx, jobs, &mu, &summary, &firstErr)
 		})
 	}
 
+	enqueueErr := enqueuePatients(ctx, eligible, ticker.C, jobs)
+	close(jobs)
+	wg.Wait()
+	if enqueueErr != nil {
+		return summary, enqueueErr
+	}
+	return summary, firstErr
+}
+
+func (d *Dialer) runWorker(
+	ctx context.Context,
+	jobs <-chan store.Patient,
+	mu *sync.Mutex,
+	summary *RunSummary,
+	firstErr *error,
+) {
+	for pat := range jobs {
+		attempt := d.callWithRetries(ctx, pat)
+		mu.Lock()
+		if attempt.Status == "dispatched" {
+			summary.Dispatched++
+		} else {
+			summary.Failed++
+		}
+		if err := d.store.RecordOutboundAttempt(ctx, attempt); err != nil && *firstErr == nil {
+			*firstErr = err
+		}
+		mu.Unlock()
+	}
+}
+
+func enqueuePatients(
+	ctx context.Context,
+	eligible []store.Patient,
+	ticks <-chan time.Time,
+	jobs chan<- store.Patient,
+) error {
 	for idx, pat := range eligible {
 		if idx > 0 {
 			select {
 			case <-ctx.Done():
-				close(jobs)
-				wg.Wait()
-				return summary, ctx.Err()
-			case <-ticker.C:
+				return ctx.Err()
+			case <-ticks:
 			}
 		}
 		select {
 		case <-ctx.Done():
-			close(jobs)
-			wg.Wait()
-			return summary, ctx.Err()
+			return ctx.Err()
 		case jobs <- pat:
 		}
 	}
-	close(jobs)
-	wg.Wait()
-	return summary, firstErr
+	return nil
 }
 
 func (d *Dialer) callWithRetries(ctx context.Context, pat store.Patient) store.OutboundAttempt {

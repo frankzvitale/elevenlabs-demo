@@ -139,20 +139,44 @@ in
           "bodyclose"
           "contextcheck"
           "copyloopvar"
+          "cyclop"
           "durationcheck"
           "errorlint"
+          "gocognit"
           "gosec"
+          "nestif"
           "nilerr"
           "nilnil"
           "noctx"
           "nolintlint"
           "wastedassign"
         ];
-        settings.nolintlint = {
-          require-explanation = true;
-          require-specific = true;
-          allow-unused = false;
+        settings = {
+          cyclop = {
+            max-complexity = 15;
+          };
+          gocognit = {
+            min-complexity = 15;
+          };
+          nestif = {
+            min-complexity = 4;
+          };
+          nolintlint = {
+            require-explanation = true;
+            require-specific = true;
+            allow-unused = false;
+          };
         };
+        exclusions.rules = [
+          {
+            path = "_test\\.go$";
+            linters = [
+              "cyclop"
+              "gocognit"
+              "nestif"
+            ];
+          }
+        ];
       };
       formatters.enable = [
         "gofumpt"

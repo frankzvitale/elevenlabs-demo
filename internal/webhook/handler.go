@@ -120,6 +120,81 @@ func (h *Handler) handlePostCall(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "received", "type": eventType})
 }
 
+type transcriptStats struct {
+	latencies     []float64
+	toolCalls     []map[string]any
+	toolErrCount  int
+	userTurns     int
+	humanPhrases  int
+	vmDetected    bool
+	vmReason      string
+	escalatedTool bool
+}
+
+func analyzeTranscript(transcript []any) transcriptStats {
+	var stats transcriptStats
+	for _, item := range transcript {
+		turn, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		stats.recordTurn(turn)
+	}
+	return stats
+}
+
+func (s *transcriptStats) recordTurn(turn map[string]any) {
+	role := stringField(turn, "role")
+	msg := strings.ToLower(stringField(turn, "message"))
+	if role == "user" && strings.TrimSpace(msg) != "" {
+		s.userTurns++
+		if looksInteractiveHuman(msg) {
+			s.humanPhrases++
+		}
+	}
+	if lat := extractTurnLatencyMS(turn); lat > 0 {
+		s.latencies = append(s.latencies, lat)
+	}
+	s.recordToolCalls(sliceField(turn, "tool_calls"))
+	s.recordToolResults(sliceField(turn, "tool_results"))
+}
+
+func (s *transcriptStats) recordToolCalls(items []any) {
+	for _, tcItem := range items {
+		tc, ok := tcItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		s.toolCalls = append(s.toolCalls, tc)
+		toolName := stringField(tc, "tool_name")
+		if toolName == "voicemail_detection" {
+			s.vmDetected = true
+		}
+		if toolName == "escalate_urgent_symptom" || toolName == "transfer_to_number" {
+			s.escalatedTool = true
+		}
+	}
+}
+
+func (s *transcriptStats) recordToolResults(items []any) {
+	for _, trItem := range items {
+		tr, ok := trItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		if boolField(tr, "is_error") {
+			s.toolErrCount++
+		}
+		if stringField(tr, "tool_name") != "voicemail_detection" {
+			continue
+		}
+		s.vmDetected = true
+		if reason := stringField(tr, "result_value"); reason != "" {
+			s.vmReason = reason
+		}
+	}
+}
+
 func parseTranscriptionEvent(data map[string]any, now time.Time) (store.CallRecord, error) {
 	convID := stringField(data, "conversation_id")
 	if convID == "" {
@@ -132,88 +207,26 @@ func parseTranscriptionEvent(data map[string]any, now time.Time) (store.CallReco
 	dynVars := mapField(initData, "dynamic_variables")
 	transcript := sliceField(data, "transcript")
 
-	var (
-		latencies     []float64
-		toolCalls     []map[string]any
-		toolErrCount  int
-		userTurns     int
-		humanPhrases  int
-		vmDetected    bool
-		vmReason      string
-		escalatedTool bool
-	)
-
-	for _, item := range transcript {
-		turn, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		role := stringField(turn, "role")
-		msg := strings.ToLower(stringField(turn, "message"))
-		if role == "user" && strings.TrimSpace(msg) != "" {
-			userTurns++
-			if looksInteractiveHuman(msg) {
-				humanPhrases++
-			}
-		}
-		if lat := extractTurnLatencyMS(turn); lat > 0 {
-			latencies = append(latencies, lat)
-		}
-		for _, tcItem := range sliceField(turn, "tool_calls") {
-			tc, ok := tcItem.(map[string]any)
-			if !ok {
-				continue
-			}
-			toolCalls = append(toolCalls, tc)
-			toolName := stringField(tc, "tool_name")
-			if toolName == "voicemail_detection" {
-				vmDetected = true
-			}
-			if toolName == "escalate_urgent_symptom" || toolName == "transfer_to_number" {
-				escalatedTool = true
-			}
-		}
-		for _, trItem := range sliceField(turn, "tool_results") {
-			tr, ok := trItem.(map[string]any)
-			if !ok {
-				continue
-			}
-			if boolField(tr, "is_error") {
-				toolErrCount++
-			}
-			if stringField(tr, "tool_name") == "voicemail_detection" {
-				vmDetected = true
-				if reason := stringField(tr, "result_value"); reason != "" {
-					vmReason = reason
-				}
-			}
-		}
-	}
+	stats := analyzeTranscript(transcript)
 
 	dataCollection := mapField(analysis, "data_collection_results")
 	identityVerified := extractDataCollectionBool(dataCollection, "identity_verified")
 	escalatedDC := extractDataCollectionBool(dataCollection, "escalated_to_nurse")
-	vmDC := extractDataCollectionBool(dataCollection, "voicemail_left")
+	vmDetected := stats.vmDetected || extractDataCollectionBool(dataCollection, "voicemail_left")
 	callOutcome := extractDataCollectionString(dataCollection, "call_outcome")
-
-	if vmDC {
-		vmDetected = true
-	}
 	if vmDetected && callOutcome == "" {
 		callOutcome = "voicemail_left"
 	}
 
-	evalResults := mapField(analysis, "evaluation_criteria_results")
-	evalPassed, evalTotal := countEvaluations(evalResults)
-
+	evalPassed, evalTotal := countEvaluations(mapField(analysis, "evaluation_criteria_results"))
 	duration := floatField(meta, "call_duration_secs")
 	// Heuristic to catch voicemail false positives during support tuning:
 	// triggering voicemail detection after >= 2 interactive human turns or > 25s with human speech.
-	suspectedAMDFP := vmDetected && ((userTurns >= 2 && humanPhrases >= 1) || (duration > 25 && humanPhrases >= 1))
+	suspectedAMDFP := vmDetected && stats.humanPhrases >= 1 && (stats.userTurns >= 2 || duration > 25)
 
 	transcriptBytes, _ := json.Marshal(transcript)
 	analysisBytes, _ := json.Marshal(analysis)
-	toolCallsBytes, _ := json.Marshal(toolCalls)
+	toolCallsBytes, _ := json.Marshal(stats.toolCalls)
 
 	return store.CallRecord{
 		ConversationID:            convID,
@@ -222,16 +235,16 @@ func parseTranscriptionEvent(data map[string]any, now time.Time) (store.CallReco
 		EventType:                 "post_call_transcription",
 		Status:                    defaultString(stringField(data, "status"), "done"),
 		CallDurationSecs:          duration,
-		AvgTurnLatencyMS:          mean(latencies),
-		P95TurnLatencyMS:          percentile(latencies, 0.95),
+		AvgTurnLatencyMS:          mean(stats.latencies),
+		P95TurnLatencyMS:          percentile(stats.latencies, 0.95),
 		VoicemailDetected:         vmDetected,
-		VoicemailReason:           vmReason,
+		VoicemailReason:           stats.vmReason,
 		SuspectedAMDFalsePositive: suspectedAMDFP,
-		EscalatedToNurse:          escalatedTool || escalatedDC,
+		EscalatedToNurse:          stats.escalatedTool || escalatedDC,
 		IdentityVerified:          identityVerified,
 		CallOutcome:               callOutcome,
-		ToolCallCount:             len(toolCalls),
-		ToolErrorCount:            toolErrCount,
+		ToolCallCount:             len(stats.toolCalls),
+		ToolErrorCount:            stats.toolErrCount,
 		EvalPassedCount:           evalPassed,
 		EvalTotalCount:            evalTotal,
 		TranscriptJSON:            string(transcriptBytes),
