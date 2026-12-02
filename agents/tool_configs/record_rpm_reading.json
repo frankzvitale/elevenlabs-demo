@@ -15,11 +15,15 @@
     },
     "request_body_schema": {
       "type": "object",
-      "required": ["patient_id", "metric_type"],
+      "required": ["patient_id", "conversation_id", "metric_type"],
       "properties": {
         "patient_id": {
           "type": "string",
           "dynamic_variable": "patient_id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "dynamic_variable": "system__conversation_id"
         },
         "metric_type": {
           "type": "string",

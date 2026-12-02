@@ -353,7 +353,11 @@ in
   # Guard processes so `devenv test` never starts the process manager lifecycle.
   processes = lib.optionalAttrs (!config.devenv.isTesting) {
     rpm-voice = {
-      exec = ''exec go run ./cmd/rpm-voice serve --seed --addr "''${RPM_LISTEN_ADDR:-127.0.0.1:8080}" --db "''${RPM_DB_PATH:-$DEVENV_ROOT/rpm-voice.db}"'';
+      exec = ''
+        export ELEVENLABS_WEBHOOK_SECRET="''${ELEVENLABS_WEBHOOK_SECRET:-local-dev-webhook-secret}"
+        export TOOL_WEBHOOK_AUTH_TOKEN="''${TOOL_WEBHOOK_AUTH_TOKEN:-local-dev-tool-token}"
+        exec go run ./cmd/rpm-voice serve --seed --addr "''${RPM_LISTEN_ADDR:-127.0.0.1:8080}" --db "''${RPM_DB_PATH:-$DEVENV_ROOT/rpm-voice.db}"
+      '';
     };
   };
 

@@ -53,6 +53,32 @@ func TestCLIEndToEndOfflineCommands(t *testing.T) {
 	}
 
 	out.Reset()
+	if err := run(ctx, []string{"triage", "--db", dbFile, "--anomalies", "--format", "json"}, &out, &errBuf); err != nil {
+		t.Fatalf("triage --anomalies --format json: %v", err)
+	}
+	if strings.Contains(out.String(), "conv_demo_bp_happy") || !strings.Contains(out.String(), "conv_demo_amd_false_positive") {
+		t.Fatalf("expected JSON anomalies filter to exclude normal calls:\n%s", out.String())
+	}
+
+	if err := run(ctx, []string{"triage", "--db", dbFile, "--format", "yaml"}, &out, &errBuf); err == nil {
+		t.Fatal("expected error for unsupported triage --format")
+	}
+
+	// Serve and live dial must fail closed when required secrets/IDs are unset.
+	t.Setenv("ELEVENLABS_WEBHOOK_SECRET", "")
+	t.Setenv("TOOL_WEBHOOK_AUTH_TOKEN", "")
+	if err := run(ctx, []string{"serve", "--db", dbFile}, &out, &errBuf); err == nil {
+		t.Fatal("expected serve to fail when webhook/tool secrets are unset")
+	}
+
+	t.Setenv("ELEVENLABS_API_KEY", "sk_test_only")
+	t.Setenv("ELEVENLABS_AGENT_ID", "")
+	t.Setenv("ELEVENLABS_PHONE_NUMBER_ID", "")
+	if err := run(ctx, []string{"dial", "--db", dbFile}, &out, &errBuf); err == nil {
+		t.Fatal("expected live dial to fail when agent/phone IDs are unset")
+	}
+
+	out.Reset()
 	if err := run(ctx, []string{"dial", "--db", dbFile, "--dry-run", "--at", "2026-12-02T15:00:00Z"}, &out, &errBuf); err != nil {
 		t.Fatalf("dial --dry-run: %v", err)
 	}

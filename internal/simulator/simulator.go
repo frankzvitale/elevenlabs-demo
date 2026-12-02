@@ -30,6 +30,7 @@ type Result struct {
 // posts signed ElevenLabs post-call & failure webhooks, and runs the paced outbound dialer
 // against a local mock ElevenLabs Twilio endpoint using the official Go SDK.
 func RunOfflineDemo(ctx context.Context, st *store.Store, cfg config.Config) (Result, error) {
+	cfg = cfg.WithOfflineDemoDefaults()
 	if err := st.SeedDemoPatients(ctx); err != nil {
 		return Result{}, fmt.Errorf("seed demo patients: %w", err)
 	}

@@ -98,9 +98,17 @@ type toolConfig struct {
 	} `json:"api_schema"`
 }
 
+type toolMockOverride struct {
+	MockResult string `json:"mock_result"`
+	IsError    bool   `json:"is_error"`
+}
+
 type testConfig struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name              string                        `json:"name"`
+	Type              string                        `json:"type"`
+	SuccessCondition  string                        `json:"success_condition"`
+	SuccessConditions []string                      `json:"success_conditions"`
+	ToolMockOverrides map[string][]toolMockOverride `json:"tool_mock_overrides"`
 }
 
 var (
@@ -123,194 +131,213 @@ var (
 	ssnPattern = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
 )
 
+type workspaceValidator struct {
+	agentsDir       string
+	registeredPaths []string
+	toolIDs         map[string]registryEntry
+	testIDs         map[string]registryEntry
+	report          ValidationReport
+}
+
 // ValidateWorkspace checks the local ElevenLabs Agents-as-Code directory offline against
 // HIPAA guardrails, schema completeness, and Go tool webhook route parity.
 func ValidateWorkspace(agentsDir string) (ValidationReport, error) {
-	var report ValidationReport
+	v := &workspaceValidator{
+		agentsDir:       agentsDir,
+		registeredPaths: tools.RegisteredToolPaths(),
+	}
 
 	var agentsReg agentsRegistry
 	if err := readJSONFile(filepath.Join(agentsDir, "agents.json"), &agentsReg); err != nil {
-		return report, fmt.Errorf("read agents.json: %w", err)
+		return v.report, fmt.Errorf("read agents.json: %w", err)
 	}
 	var toolsReg toolsRegistry
 	if err := readJSONFile(filepath.Join(agentsDir, "tools.json"), &toolsReg); err != nil {
-		return report, fmt.Errorf("read tools.json: %w", err)
+		return v.report, fmt.Errorf("read tools.json: %w", err)
 	}
 	var testsReg testsRegistry
 	if err := readJSONFile(filepath.Join(agentsDir, "tests.json"), &testsReg); err != nil {
-		return report, fmt.Errorf("read tests.json: %w", err)
+		return v.report, fmt.Errorf("read tests.json: %w", err)
 	}
 
-	toolIDs := validateTools(agentsDir, toolsReg.Tools, tools.RegisteredToolPaths(), &report)
-	testIDs := validateTests(agentsDir, testsReg.Tests, &report)
-	validateAgents(agentsDir, agentsReg.Agents, toolIDs, testIDs, &report)
+	v.validateTools(toolsReg.Tools)
+	v.validateTests(testsReg.Tests)
+	v.validateAgents(agentsReg.Agents)
 
-	return report, nil
+	return v.report, nil
 }
 
-func validateTools(
-	agentsDir string,
-	entries []registryEntry,
-	registeredPaths []string,
-	report *ValidationReport,
-) map[string]registryEntry {
-	toolIDs := make(map[string]registryEntry, len(entries))
+func (v *workspaceValidator) addError(format string, args ...any) {
+	v.report.Errors = append(v.report.Errors, fmt.Sprintf(format, args...))
+}
+
+func (v *workspaceValidator) validateTools(entries []registryEntry) {
+	v.toolIDs = make(map[string]registryEntry, len(entries))
 	for _, entry := range entries {
-		report.ToolsChecked++
+		v.report.ToolsChecked++
 		if entry.ID == "" || entry.Config == "" {
-			report.Errors = append(report.Errors, fmt.Sprintf("tool %q missing id or config path", entry.Name))
+			v.addError("tool %q missing id or config path", entry.Name)
 			continue
 		}
-		toolIDs[entry.ID] = entry
-		validateToolConfig(agentsDir, entry, registeredPaths, report)
+		v.toolIDs[entry.ID] = entry
+		v.validateToolConfig(entry)
 	}
-	return toolIDs
 }
 
-func validateToolConfig(
-	agentsDir string,
-	entry registryEntry,
-	registeredPaths []string,
-	report *ValidationReport,
-) {
+func (v *workspaceValidator) validateToolConfig(entry registryEntry) {
 	var tc toolConfig
-	if err := readJSONFile(filepath.Join(agentsDir, entry.Config), &tc); err != nil {
-		report.Errors = append(report.Errors, fmt.Sprintf("tool %q config %s: %v", entry.Name, entry.Config, err))
+	if err := readJSONFile(filepath.Join(v.agentsDir, entry.Config), &tc); err != nil {
+		v.addError("tool %q config %s: %v", entry.Name, entry.Config, err)
 		return
 	}
 	if tc.Type != "webhook" {
 		return
 	}
+	if !strings.EqualFold(tc.APISchema.Method, "POST") {
+		v.addError("tool %q must use HTTP POST, got %q", entry.Name, tc.APISchema.Method)
+	}
 	parsed, err := url.Parse(tc.APISchema.URL)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-		report.Errors = append(report.Errors, fmt.Sprintf("tool %q has invalid HTTPS url %q", entry.Name, tc.APISchema.URL))
+		v.addError("tool %q has invalid HTTPS url %q", entry.Name, tc.APISchema.URL)
 		return
 	}
-	if !slices.Contains(registeredPaths, parsed.Path) {
-		report.Errors = append(report.Errors, fmt.Sprintf(
+	if !slices.Contains(v.registeredPaths, parsed.Path) {
+		v.addError(
 			"tool %q targets route %q which is not registered in backend (%v)",
-			entry.Name, parsed.Path, registeredPaths,
-		))
+			entry.Name, parsed.Path, v.registeredPaths,
+		)
 	}
 }
 
-func validateTests(
-	agentsDir string,
-	entries []registryEntry,
-	report *ValidationReport,
-) map[string]registryEntry {
-	testIDs := make(map[string]registryEntry, len(entries))
+func (v *workspaceValidator) validateTests(entries []registryEntry) {
+	v.testIDs = make(map[string]registryEntry, len(entries))
 	for _, entry := range entries {
-		report.TestsChecked++
+		v.report.TestsChecked++
 		if entry.ID == "" || entry.Config == "" {
-			report.Errors = append(report.Errors, fmt.Sprintf("test %q missing id or config path", entry.Name))
+			v.addError("test %q missing id or config path", entry.Name)
 			continue
 		}
-		testIDs[entry.ID] = entry
-		var tc testConfig
-		if err := readJSONFile(filepath.Join(agentsDir, entry.Config), &tc); err != nil {
-			report.Errors = append(report.Errors, fmt.Sprintf("test %q config %s: %v", entry.Name, entry.Config, err))
-			continue
-		}
-		if tc.Type != "simulation" && tc.Type != "llm" && tc.Type != "tool" {
-			report.Errors = append(report.Errors, fmt.Sprintf("test %q has unsupported type %q", entry.Name, tc.Type))
-		}
+		v.testIDs[entry.ID] = entry
+		v.validateTestConfig(entry)
 	}
-	return testIDs
 }
 
-func validateAgents(
-	agentsDir string,
-	entries []registryEntry,
-	toolIDs map[string]registryEntry,
-	testIDs map[string]registryEntry,
-	report *ValidationReport,
-) {
+func (v *workspaceValidator) validateTestConfig(entry registryEntry) {
+	var tc testConfig
+	if err := readJSONFile(filepath.Join(v.agentsDir, entry.Config), &tc); err != nil {
+		v.addError("test %q config %s: %v", entry.Name, entry.Config, err)
+		return
+	}
+	switch tc.Type {
+	case "simulation":
+		if tc.SuccessCondition == "" && len(tc.SuccessConditions) == 0 {
+			v.addError("simulation test %q must set success_conditions", entry.Name)
+		}
+		v.validateToolMockOverrides(entry.Name, tc.ToolMockOverrides)
+	case "llm":
+		if tc.SuccessCondition == "" {
+			v.addError("llm test %q must set success_condition", entry.Name)
+		}
+	case "tool":
+	default:
+		v.addError("test %q has unsupported type %q", entry.Name, tc.Type)
+	}
+}
+
+func (v *workspaceValidator) validateToolMockOverrides(testName string, overrides map[string][]toolMockOverride) {
+	for toolID, mocks := range overrides {
+		if _, ok := v.toolIDs[toolID]; !ok {
+			v.addError("test %q mocks unknown tool_id %q", testName, toolID)
+		}
+		if len(mocks) == 0 {
+			v.addError("test %q tool_mock_overrides[%q] must contain at least one mock", testName, toolID)
+		}
+		for idx, mock := range mocks {
+			if strings.TrimSpace(mock.MockResult) == "" {
+				v.addError("test %q tool_mock_overrides[%q][%d] missing mock_result", testName, toolID, idx)
+			}
+		}
+	}
+}
+
+func (v *workspaceValidator) validateAgents(entries []registryEntry) {
 	if len(entries) == 0 {
-		report.Errors = append(report.Errors, "agents.json defines zero agents")
+		v.addError("agents.json defines zero agents")
 		return
 	}
 	for _, entry := range entries {
-		report.AgentsChecked++
-		validateAgentEntry(agentsDir, entry, toolIDs, testIDs, report)
+		v.report.AgentsChecked++
+		v.validateAgentEntry(entry)
 	}
 }
 
-func validateAgentEntry(
-	agentsDir string,
-	entry registryEntry,
-	toolIDs map[string]registryEntry,
-	testIDs map[string]registryEntry,
-	report *ValidationReport,
-) {
-	cfgPath := filepath.Join(agentsDir, entry.Config)
+func (v *workspaceValidator) validateAgentEntry(entry registryEntry) {
+	cfgPath := filepath.Join(v.agentsDir, entry.Config)
 	rawBytes, err := os.ReadFile(cfgPath) // #nosec G304 -- path comes from checked-in agents.json inside agentsDir
 	if err != nil {
-		report.Errors = append(report.Errors, fmt.Sprintf("agent %q config %s: %v", entry.Name, entry.Config, err))
+		v.addError("agent %q config %s: %v", entry.Name, entry.Config, err)
 		return
 	}
 	if ssnPattern.Match(rawBytes) {
-		report.Errors = append(report.Errors, fmt.Sprintf("agent %q config contains SSN-like pattern", entry.Name))
+		v.addError("agent %q config contains SSN-like pattern", entry.Name)
 	}
 
 	var ac agentConfig
 	if err := json.Unmarshal(rawBytes, &ac); err != nil {
-		report.Errors = append(report.Errors, fmt.Sprintf("parse agent %q: %v", entry.Name, err))
+		v.addError("parse agent %q: %v", entry.Name, err)
 		return
 	}
 
-	validateAgentCompliance(entry.Name, ac, report)
-	validateAgentReferences(entry.Name, ac, toolIDs, testIDs, report)
+	v.validateAgentCompliance(entry.Name, ac)
+	v.validateAgentReferences(entry.Name, ac)
 }
 
-func validateAgentCompliance(name string, ac agentConfig, report *ValidationReport) {
-	if !ac.PlatformSettings.Privacy.ZeroRetentionMode {
-		report.Errors = append(report.Errors, fmt.Sprintf("agent %q must enable platform_settings.privacy.zero_retention_mode for HIPAA", name))
+func (v *workspaceValidator) validateAgentCompliance(name string, ac agentConfig) {
+	if strings.TrimSpace(ac.ConversationConfig.Agent.Prompt.Prompt) == "" {
+		v.addError("agent %q must define a non-empty system prompt", name)
 	}
-	validateVoicemailConfig(name, ac, report)
+	if !ac.PlatformSettings.Privacy.ZeroRetentionMode {
+		v.addError("agent %q must enable platform_settings.privacy.zero_retention_mode for HIPAA", name)
+	}
+	v.validateBuiltInTools(name, ac)
 	if len(ac.ConversationConfig.ASR.Keywords) == 0 {
-		report.Errors = append(report.Errors, fmt.Sprintf("agent %q must define ASR keywords for clinical transcription accuracy", name))
+		v.addError("agent %q must define ASR keywords for clinical transcription accuracy", name)
 	}
 	if len(ac.PlatformSettings.Evaluation.Criteria) == 0 {
-		report.Errors = append(report.Errors, fmt.Sprintf("agent %q must define at least one evaluation criterion", name))
+		v.addError("agent %q must define at least one evaluation criterion", name)
 	}
 	if len(ac.PlatformSettings.Testing.AttachedTests) == 0 {
-		report.Errors = append(report.Errors, fmt.Sprintf("agent %q must attach at least one test", name))
+		v.addError("agent %q must attach at least one test", name)
 	}
 }
 
-func validateVoicemailConfig(name string, ac agentConfig, report *ValidationReport) {
+func (v *workspaceValidator) validateBuiltInTools(name string, ac agentConfig) {
+	endCall := ac.ConversationConfig.Agent.Prompt.BuiltInTools.EndCall
+	if endCall == nil || endCall.Params.SystemToolType != "end_call" {
+		v.addError("agent %q missing built_in_tools.end_call", name)
+	}
 	vm := ac.ConversationConfig.Agent.Prompt.BuiltInTools.VoicemailDetection
 	if vm == nil || vm.Params.SystemToolType != "voicemail_detection" {
-		report.Errors = append(report.Errors, fmt.Sprintf("agent %q missing built_in_tools.voicemail_detection", name))
+		v.addError("agent %q missing built_in_tools.voicemail_detection", name)
 		return
 	}
 	lowerMsg := strings.ToLower(vm.Params.VoicemailMessage)
 	for _, term := range bannedVoicemailPHITerms {
 		if strings.Contains(lowerMsg, term) {
-			report.Errors = append(report.Errors, fmt.Sprintf(
-				"agent %q voicemail_message leaks clinical/PHI term %q",
-				name, term,
-			))
+			v.addError("agent %q voicemail_message leaks clinical/PHI term %q", name, term)
 		}
 	}
 }
 
-func validateAgentReferences(
-	name string,
-	ac agentConfig,
-	toolIDs map[string]registryEntry,
-	testIDs map[string]registryEntry,
-	report *ValidationReport,
-) {
+func (v *workspaceValidator) validateAgentReferences(name string, ac agentConfig) {
 	for _, tid := range ac.ConversationConfig.Agent.Prompt.ToolIDs {
-		if _, ok := toolIDs[tid]; !ok {
-			report.Errors = append(report.Errors, fmt.Sprintf("agent %q references unknown tool_id %q", name, tid))
+		if _, ok := v.toolIDs[tid]; !ok {
+			v.addError("agent %q references unknown tool_id %q", name, tid)
 		}
 	}
 	for _, attached := range ac.PlatformSettings.Testing.AttachedTests {
-		if _, ok := testIDs[attached.TestID]; !ok {
-			report.Errors = append(report.Errors, fmt.Sprintf("agent %q attaches unknown test_id %q", name, attached.TestID))
+		if _, ok := v.testIDs[attached.TestID]; !ok {
+			v.addError("agent %q attaches unknown test_id %q", name, attached.TestID)
 		}
 	}
 }

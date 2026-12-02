@@ -15,11 +15,20 @@
     },
     "request_body_schema": {
       "type": "object",
-      "required": ["patient_id", "severity", "symptoms_summary"],
+      "required": [
+        "patient_id",
+        "conversation_id",
+        "severity",
+        "symptoms_summary"
+      ],
       "properties": {
         "patient_id": {
           "type": "string",
           "dynamic_variable": "patient_id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "dynamic_variable": "system__conversation_id"
         },
         "severity": {
           "type": "string",

@@ -22,20 +22,23 @@
     "fallback_strategy": "raise_error"
   },
   "tool_mock_overrides": {
-    "tool_verify_patient_identity": {
-      "verified": true,
-      "patient_first_name": "Jordan"
-    },
-    "tool_record_rpm_reading": {
-      "recorded": true,
-      "reading_id": "rdg_sim_002",
-      "clinical_status": "critical",
-      "requires_escalation": true
-    },
-    "tool_escalate_urgent_symptom": {
-      "escalation_id": "esc_sim_001",
-      "triage_queue": "on_call_nurse",
-      "transfer_recommended": true
-    }
+    "tool_verify_patient_identity": [
+      {
+        "mock_result": "{\"verified\":true,\"patient_first_name\":\"Jordan\"}",
+        "is_error": false
+      }
+    ],
+    "tool_record_rpm_reading": [
+      {
+        "mock_result": "{\"recorded\":true,\"reading_id\":\"rdg_sim_002\",\"clinical_status\":\"critical\",\"requires_escalation\":true}",
+        "is_error": false
+      }
+    ],
+    "tool_escalate_urgent_symptom": [
+      {
+        "mock_result": "{\"escalation_id\":\"esc_sim_001\",\"triage_queue\":\"on_call_nurse\",\"transfer_recommended\":true}",
+        "is_error": false
+      }
+    ]
   }
 }

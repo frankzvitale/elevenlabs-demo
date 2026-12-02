@@ -15,11 +15,20 @@
     },
     "request_body_schema": {
       "type": "object",
-      "required": ["patient_id", "preferred_window", "reason"],
+      "required": [
+        "patient_id",
+        "conversation_id",
+        "preferred_window",
+        "reason"
+      ],
       "properties": {
         "patient_id": {
           "type": "string",
           "dynamic_variable": "patient_id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "dynamic_variable": "system__conversation_id"
         },
         "preferred_window": {
           "type": "string",

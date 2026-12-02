@@ -12,13 +12,18 @@ import (
 
 // IsAnomaly reports whether a call needs support engineer triage attention.
 func IsAnomaly(r store.CallRecord) bool {
-	if r.Status == "failed" || r.EventType == "call_initiation_failure" {
-		return true
+	return len(anomalyFlags(r)) > 0
+}
+
+// FilterAnomalies returns only call records that require triage attention.
+func FilterAnomalies(records []store.CallRecord) []store.CallRecord {
+	var out []store.CallRecord
+	for _, r := range records {
+		if IsAnomaly(r) {
+			out = append(out, r)
+		}
 	}
-	if r.SuspectedAMDFalsePositive || r.EscalatedToNurse || r.ToolErrorCount > 0 {
-		return true
-	}
-	return r.EvalTotalCount > 0 && r.EvalPassedCount < r.EvalTotalCount
+	return out
 }
 
 // FormatCallMarkdown renders a Slack-ready incident triage breakdown for a single conversation.
@@ -183,7 +188,7 @@ func parseTranscriptTurns(transcriptJSON string) []transcriptTurn {
 func parseSingleTurn(item map[string]any) (transcriptTurn, bool) {
 	role, _ := item["role"].(string)
 	msg, _ := item["message"].(string)
-	lat, _ := item["turn_latency_ms"].(float64)
+	lat := extractTurnLatencyMS(item)
 
 	summary := formatTurnSummary(strings.TrimSpace(msg), extractToolNames(item["tool_calls"]))
 	if summary == "" {
@@ -194,6 +199,28 @@ func parseSingleTurn(item map[string]any) (transcriptTurn, bool) {
 		LatencyMS: lat,
 		Summary:   summary,
 	}, true
+}
+
+func extractTurnLatencyMS(turn map[string]any) float64 {
+	if v, ok := turn["turn_latency_ms"].(float64); ok && v > 0 {
+		return v
+	}
+	metrics, ok := turn["conversation_turn_metrics"].(map[string]any)
+	if !ok {
+		return 0
+	}
+	inner, ok := metrics["metrics"].(map[string]any)
+	if !ok {
+		return 0
+	}
+	ttfb, ok := inner["convai_llm_service_ttfb"].(map[string]any)
+	if !ok {
+		return 0
+	}
+	if elapsed, ok := ttfb["elapsed_time"].(float64); ok && elapsed > 0 {
+		return elapsed * 1000
+	}
+	return 0
 }
 
 func extractToolNames(raw any) []string {

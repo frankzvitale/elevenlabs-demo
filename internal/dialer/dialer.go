@@ -118,6 +118,28 @@ func (d *Dialer) filterEligiblePatients(
 	return eligible, nil
 }
 
+type dispatchState struct {
+	mu       sync.Mutex
+	summary  RunSummary
+	firstErr error
+}
+
+func (s *dispatchState) record(attempt store.OutboundAttempt, persistErr error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch attempt.Status {
+	case "dispatched":
+		s.summary.Dispatched++
+	case "skipped_quiet_hours":
+		s.summary.SkippedQuietHours++
+	default:
+		s.summary.Failed++
+	}
+	if persistErr != nil && s.firstErr == nil {
+		s.firstErr = persistErr
+	}
+}
+
 func (d *Dialer) dispatchEligible(
 	ctx context.Context,
 	eligible []store.Patient,
@@ -128,16 +150,13 @@ func (d *Dialer) dispatchEligible(
 	defer ticker.Stop()
 
 	jobs := make(chan store.Patient)
-	var (
-		mu       sync.Mutex
-		firstErr error
-		wg       sync.WaitGroup
-	)
+	state := &dispatchState{summary: summary}
+	var wg sync.WaitGroup
 
 	workerCount := min(d.opts.Concurrency, len(eligible))
 	for range workerCount {
 		wg.Go(func() {
-			d.runWorker(ctx, jobs, &mu, &summary, &firstErr)
+			d.runWorker(ctx, jobs, state)
 		})
 	}
 
@@ -145,30 +164,31 @@ func (d *Dialer) dispatchEligible(
 	close(jobs)
 	wg.Wait()
 	if enqueueErr != nil {
-		return summary, enqueueErr
+		return state.summary, enqueueErr
 	}
-	return summary, firstErr
+	return state.summary, state.firstErr
 }
 
-func (d *Dialer) runWorker(
-	ctx context.Context,
-	jobs <-chan store.Patient,
-	mu *sync.Mutex,
-	summary *RunSummary,
-	firstErr *error,
-) {
+func (d *Dialer) runWorker(ctx context.Context, jobs <-chan store.Patient, state *dispatchState) {
 	for pat := range jobs {
+		now := d.opts.Now()
+		// Re-check calling window at dispatch time so long paced campaigns never cross into quiet hours.
+		if allowed, reason := d.withinCallingWindow(pat.Timezone, now); !allowed {
+			attempt := store.OutboundAttempt{
+				ID:            "att_" + uuid.NewString()[:8],
+				PatientID:     pat.ID,
+				AgentID:       d.opts.AgentID,
+				Status:        "skipped_quiet_hours",
+				FailureReason: reason,
+				AttemptedAt:   now,
+			}
+			err := d.store.RecordOutboundAttempt(ctx, attempt)
+			state.record(attempt, err)
+			continue
+		}
 		attempt := d.callWithRetries(ctx, pat)
-		mu.Lock()
-		if attempt.Status == "dispatched" {
-			summary.Dispatched++
-		} else {
-			summary.Failed++
-		}
-		if err := d.store.RecordOutboundAttempt(ctx, attempt); err != nil && *firstErr == nil {
-			*firstErr = err
-		}
-		mu.Unlock()
+		err := d.store.RecordOutboundAttempt(ctx, attempt)
+		state.record(attempt, err)
 	}
 }
 

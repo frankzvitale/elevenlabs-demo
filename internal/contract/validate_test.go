@@ -38,8 +38,9 @@ func TestValidateWorkspaceCatchesPHIVoicemailAndBrokenRoute(t *testing.T) {
 
 	write("agents.json", `{"agents":[{"name":"bad","id":"a1","config":"agent_configs/bad.json"}]}`)
 	write("tools.json", `{"tools":[{"name":"broken","id":"t1","type":"webhook","config":"tool_configs/broken.json"}]}`)
-	write("tests.json", `{"tests":[]}`)
-	write("tool_configs/broken.json", `{"type":"webhook","name":"broken","api_schema":{"url":"https://example.com/webhooks/tools/does-not-exist","method":"POST"}}`)
+	write("tests.json", `{"tests":[{"name":"bad_sim","id":"sim1","config":"test_configs/bad_sim.json"}]}`)
+	write("tool_configs/broken.json", `{"type":"webhook","name":"broken","api_schema":{"url":"https://example.com/webhooks/tools/does-not-exist","method":"GET"}}`)
+	write("test_configs/bad_sim.json", `{"name":"bad_sim","type":"simulation","tool_mock_overrides":{"unknown_tool":[{"mock_result":""}]}}`)
 	write("agent_configs/bad.json", `{
 		"name": "bad",
 		"conversation_config": {
@@ -74,10 +75,14 @@ func TestValidateWorkspaceCatchesPHIVoicemailAndBrokenRoute(t *testing.T) {
 	}
 	joined := strings.Join(report.Errors, "\n")
 	for _, want := range []string{
+		"must use HTTP POST",
 		"not registered in backend",
 		"zero_retention_mode",
 		"leaks clinical/PHI term",
 		"ASR keywords",
+		"must set success_conditions",
+		"mocks unknown tool_id",
+		"missing mock_result",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("expected error containing %q, got:\n%s", want, joined)

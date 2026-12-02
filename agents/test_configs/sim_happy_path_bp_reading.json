@@ -22,15 +22,17 @@
     "fallback_strategy": "raise_error"
   },
   "tool_mock_overrides": {
-    "tool_verify_patient_identity": {
-      "verified": true,
-      "patient_first_name": "Alex"
-    },
-    "tool_record_rpm_reading": {
-      "recorded": true,
-      "reading_id": "rdg_sim_001",
-      "clinical_status": "normal",
-      "requires_escalation": false
-    }
+    "tool_verify_patient_identity": [
+      {
+        "mock_result": "{\"verified\":true,\"patient_first_name\":\"Alex\"}",
+        "is_error": false
+      }
+    ],
+    "tool_record_rpm_reading": [
+      {
+        "mock_result": "{\"recorded\":true,\"reading_id\":\"rdg_sim_001\",\"clinical_status\":\"normal\",\"requires_escalation\":false}",
+        "is_error": false
+      }
+    ]
   }
 }

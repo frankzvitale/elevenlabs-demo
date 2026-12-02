@@ -298,44 +298,49 @@ func (s *Store) UpsertPatient(ctx context.Context, p Patient) error {
 	return nil
 }
 
-// GetPatient fetches a patient by ID.
-func (s *Store) GetPatient(ctx context.Context, patientID string) (Patient, error) {
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+const patientColumns = `id, first_name, phone_e164, date_of_birth, timezone,
+	program_name, device_type, missed_days, dnc_opt_out,
+	clinic_name, callback_phone, created_at`
+
+func scanPatient(scanner rowScanner) (Patient, error) {
 	var (
 		p       Patient
 		dnc     int
 		created string
 	)
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, first_name, phone_e164, date_of_birth, timezone,
-		       program_name, device_type, missed_days, dnc_opt_out,
-		       clinic_name, callback_phone, created_at
-		FROM patients
-		WHERE id = ?
-	`, patientID).Scan(
+	err := scanner.Scan(
 		&p.ID, &p.FirstName, &p.PhoneE164, &p.DateOfBirth, &p.Timezone,
 		&p.ProgramName, &p.DeviceType, &p.MissedDays, &dnc,
 		&p.ClinicName, &p.CallbackPhone, &created,
 	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Patient{}, ErrNotFound
-	}
 	if err != nil {
-		return Patient{}, fmt.Errorf("get patient %s: %w", patientID, err)
+		return Patient{}, err
 	}
 	p.DNCOptOut = dnc != 0
 	p.CreatedAt, _ = time.Parse(time.RFC3339, created)
 	return p, nil
 }
 
+// GetPatient fetches a patient by ID.
+func (s *Store) GetPatient(ctx context.Context, patientID string) (Patient, error) {
+	row := s.db.QueryRowContext(ctx, "SELECT "+patientColumns+" FROM patients WHERE id = ?", patientID)
+	p, err := scanPatient(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Patient{}, ErrNotFound
+	}
+	if err != nil {
+		return Patient{}, fmt.Errorf("get patient %s: %w", patientID, err)
+	}
+	return p, nil
+}
+
 // ListPatients returns all stored patients ordered by ID.
 func (s *Store) ListPatients(ctx context.Context) ([]Patient, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, first_name, phone_e164, date_of_birth, timezone,
-		       program_name, device_type, missed_days, dnc_opt_out,
-		       clinic_name, callback_phone, created_at
-		FROM patients
-		ORDER BY id ASC
-	`)
+	rows, err := s.db.QueryContext(ctx, "SELECT "+patientColumns+" FROM patients ORDER BY id ASC")
 	if err != nil {
 		return nil, fmt.Errorf("list patients: %w", err)
 	}
@@ -343,20 +348,10 @@ func (s *Store) ListPatients(ctx context.Context) ([]Patient, error) {
 
 	var out []Patient
 	for rows.Next() {
-		var (
-			p       Patient
-			dnc     int
-			created string
-		)
-		if err := rows.Scan(
-			&p.ID, &p.FirstName, &p.PhoneE164, &p.DateOfBirth, &p.Timezone,
-			&p.ProgramName, &p.DeviceType, &p.MissedDays, &dnc,
-			&p.ClinicName, &p.CallbackPhone, &created,
-		); err != nil {
+		p, err := scanPatient(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan patient: %w", err)
 		}
-		p.DNCOptOut = dnc != 0
-		p.CreatedAt, _ = time.Parse(time.RFC3339, created)
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
@@ -550,24 +545,21 @@ func (s *Store) UpsertCallRecord(ctx context.Context, r CallRecord) error {
 	return nil
 }
 
-// GetCallRecord returns a single call record by conversation_id.
-func (s *Store) GetCallRecord(ctx context.Context, conversationID string) (CallRecord, error) {
+const callRecordColumns = `conversation_id, agent_id, patient_id, event_type, status,
+	call_duration_secs, avg_turn_latency_ms, p95_turn_latency_ms,
+	voicemail_detected, voicemail_reason, suspected_amd_false_positive,
+	escalated_to_nurse, identity_verified, call_outcome, failure_reason,
+	tool_call_count, tool_error_count, eval_passed_count, eval_total_count,
+	transcript_json, analysis_json, tool_calls_json, received_at`
+
+func scanCallRecord(scanner rowScanner) (CallRecord, error) {
 	var (
 		r          CallRecord
 		vm, amdFP  int
 		esc, verif int
 		ts         string
 	)
-	err := s.db.QueryRowContext(ctx, `
-		SELECT conversation_id, agent_id, patient_id, event_type, status,
-		       call_duration_secs, avg_turn_latency_ms, p95_turn_latency_ms,
-		       voicemail_detected, voicemail_reason, suspected_amd_false_positive,
-		       escalated_to_nurse, identity_verified, call_outcome, failure_reason,
-		       tool_call_count, tool_error_count, eval_passed_count, eval_total_count,
-		       transcript_json, analysis_json, tool_calls_json, received_at
-		FROM call_records
-		WHERE conversation_id = ?
-	`, conversationID).Scan(
+	err := scanner.Scan(
 		&r.ConversationID, &r.AgentID, &r.PatientID, &r.EventType, &r.Status,
 		&r.CallDurationSecs, &r.AvgTurnLatencyMS, &r.P95TurnLatencyMS,
 		&vm, &r.VoicemailReason, &amdFP,
@@ -575,11 +567,8 @@ func (s *Store) GetCallRecord(ctx context.Context, conversationID string) (CallR
 		&r.ToolCallCount, &r.ToolErrorCount, &r.EvalPassedCount, &r.EvalTotalCount,
 		&r.TranscriptJSON, &r.AnalysisJSON, &r.ToolCallsJSON, &ts,
 	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return CallRecord{}, ErrNotFound
-	}
 	if err != nil {
-		return CallRecord{}, fmt.Errorf("get call record %s: %w", conversationID, err)
+		return CallRecord{}, err
 	}
 	r.VoicemailDetected = vm != 0
 	r.SuspectedAMDFalsePositive = amdFP != 0
@@ -589,22 +578,25 @@ func (s *Store) GetCallRecord(ctx context.Context, conversationID string) (CallR
 	return r, nil
 }
 
+// GetCallRecord returns a single call record by conversation_id.
+func (s *Store) GetCallRecord(ctx context.Context, conversationID string) (CallRecord, error) {
+	row := s.db.QueryRowContext(ctx, "SELECT "+callRecordColumns+" FROM call_records WHERE conversation_id = ?", conversationID)
+	r, err := scanCallRecord(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return CallRecord{}, ErrNotFound
+	}
+	if err != nil {
+		return CallRecord{}, fmt.Errorf("get call record %s: %w", conversationID, err)
+	}
+	return r, nil
+}
+
 // ListCallRecords returns recent call records ordered newest first.
 func (s *Store) ListCallRecords(ctx context.Context, limit int) ([]CallRecord, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT conversation_id, agent_id, patient_id, event_type, status,
-		       call_duration_secs, avg_turn_latency_ms, p95_turn_latency_ms,
-		       voicemail_detected, voicemail_reason, suspected_amd_false_positive,
-		       escalated_to_nurse, identity_verified, call_outcome, failure_reason,
-		       tool_call_count, tool_error_count, eval_passed_count, eval_total_count,
-		       transcript_json, analysis_json, tool_calls_json, received_at
-		FROM call_records
-		ORDER BY received_at DESC, conversation_id ASC
-		LIMIT ?
-	`, limit)
+	rows, err := s.db.QueryContext(ctx, "SELECT "+callRecordColumns+" FROM call_records ORDER BY received_at DESC, conversation_id ASC LIMIT ?", limit)
 	if err != nil {
 		return nil, fmt.Errorf("list call records: %w", err)
 	}
@@ -612,27 +604,10 @@ func (s *Store) ListCallRecords(ctx context.Context, limit int) ([]CallRecord, e
 
 	var out []CallRecord
 	for rows.Next() {
-		var (
-			r          CallRecord
-			vm, amdFP  int
-			esc, verif int
-			ts         string
-		)
-		if err := rows.Scan(
-			&r.ConversationID, &r.AgentID, &r.PatientID, &r.EventType, &r.Status,
-			&r.CallDurationSecs, &r.AvgTurnLatencyMS, &r.P95TurnLatencyMS,
-			&vm, &r.VoicemailReason, &amdFP,
-			&esc, &verif, &r.CallOutcome, &r.FailureReason,
-			&r.ToolCallCount, &r.ToolErrorCount, &r.EvalPassedCount, &r.EvalTotalCount,
-			&r.TranscriptJSON, &r.AnalysisJSON, &r.ToolCallsJSON, &ts,
-		); err != nil {
+		r, err := scanCallRecord(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan call record: %w", err)
 		}
-		r.VoicemailDetected = vm != 0
-		r.SuspectedAMDFalsePositive = amdFP != 0
-		r.EscalatedToNurse = esc != 0
-		r.IdentityVerified = verif != 0
-		r.ReceivedAt, _ = time.Parse(time.RFC3339, ts)
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {

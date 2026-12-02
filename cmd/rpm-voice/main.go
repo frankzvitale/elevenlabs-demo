@@ -110,6 +110,9 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := cfg.ValidateForServe(); err != nil {
+		return err
+	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := fs.String("addr", cfg.ListenAddr, "HTTP listen address")
 	dbPath := fs.String("db", cfg.DBPath, "SQLite database path")
@@ -219,12 +222,13 @@ func runDial(ctx context.Context, args []string, stdout io.Writer) error {
 
 	var caller elevenlabs.OutboundCaller
 	if *dryRun {
+		cfg = cfg.WithOfflineDemoDefaults()
 		caller = dryRunCaller{}
 	} else {
-		if cfg.ElevenLabsAPIKey == "" {
-			return errors.New("ELEVENLABS_API_KEY is required for live dialing (pass --dry-run for offline testing)")
+		if err := cfg.ValidateForLiveDial(); err != nil {
+			return err
 		}
-		caller = elevenlabs.NewSDKClient(cfg.ElevenLabsAPIKey, cfg.ElevenLabsBaseURL, &http.Client{Timeout: cfg.OutboundRequestTimout})
+		caller = elevenlabs.NewSDKClient(cfg.ElevenLabsAPIKey, cfg.ElevenLabsBaseURL, &http.Client{Timeout: cfg.OutboundRequestTimeout})
 	}
 
 	d := dialer.New(st, caller, dialer.Options{
@@ -236,7 +240,7 @@ func runDial(ctx context.Context, args []string, stdout io.Writer) error {
 		WindowEndHour:    cfg.CallWindowEndHour,
 		MaxRetries:       2,
 		RetryBaseBackoff: 200 * time.Millisecond,
-		PerCallTimeout:   cfg.OutboundRequestTimout,
+		PerCallTimeout:   cfg.OutboundRequestTimeout,
 		Now:              nowFn,
 	})
 
@@ -304,6 +308,10 @@ func runTriage(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 
+	if *format != "markdown" && *format != "json" {
+		return fmt.Errorf("unsupported format %q (use markdown or json)", *format)
+	}
+
 	st, err := store.Open(ctx, *dbPath)
 	if err != nil {
 		return err
@@ -311,17 +319,7 @@ func runTriage(ctx context.Context, args []string, stdout io.Writer) error {
 	defer func() { _ = st.Close() }()
 
 	if fs.NArg() == 0 {
-		records, listErr := st.ListCallRecords(ctx, *limit)
-		if listErr != nil {
-			return listErr
-		}
-		if *format == "json" {
-			raw, _ := json.MarshalIndent(records, "", "  ")
-			_, _ = fmt.Fprintln(stdout, string(raw))
-			return nil
-		}
-		_, _ = fmt.Fprint(stdout, triage.FormatCallListMarkdown(records, *anomalies))
-		return nil
+		return writeTriageList(ctx, st, *limit, *anomalies, *format, stdout)
 	}
 
 	convID := fs.Arg(0)
@@ -335,6 +333,38 @@ func runTriage(ctx context.Context, args []string, stdout io.Writer) error {
 		return nil
 	}
 	_, _ = fmt.Fprint(stdout, triage.FormatCallMarkdown(rec))
+	return nil
+}
+
+func writeTriageList(
+	ctx context.Context,
+	st *store.Store,
+	limit int,
+	anomaliesOnly bool,
+	format string,
+	stdout io.Writer,
+) error {
+	queryLimit := limit
+	if anomaliesOnly {
+		// Fetch full window before filtering so older anomalies aren't hidden behind recent normal calls.
+		queryLimit = 100000
+	}
+	records, err := st.ListCallRecords(ctx, queryLimit)
+	if err != nil {
+		return err
+	}
+	if anomaliesOnly {
+		records = triage.FilterAnomalies(records)
+		if limit > 0 && len(records) > limit {
+			records = records[:limit]
+		}
+	}
+	if format == "json" {
+		raw, _ := json.MarshalIndent(records, "", "  ")
+		_, _ = fmt.Fprintln(stdout, string(raw))
+		return nil
+	}
+	_, _ = fmt.Fprint(stdout, triage.FormatCallListMarkdown(records, anomaliesOnly))
 	return nil
 }
 

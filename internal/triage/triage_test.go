@@ -64,4 +64,17 @@ func TestFormatCallMarkdownAndAnomalyDetection(t *testing.T) {
 	if strings.Contains(list, "conv_ok") || !strings.Contains(list, "conv_fp") {
 		t.Fatalf("unexpected anomaly filter output:\n%s", list)
 	}
+
+	// Verify live ElevenLabs conversation_turn_metrics TTFB format renders per-turn latency.
+	liveRec := store.CallRecord{
+		ConversationID: "conv_live_metrics",
+		AgentID:        "agent_rpm_patient_checkin",
+		EventType:      "post_call_transcription",
+		Status:         "done",
+		TranscriptJSON: `[{"role":"agent","message":"Hello","conversation_turn_metrics":{"metrics":{"convai_llm_service_ttfb":{"elapsed_time":0.642}}}}]`,
+		ReceivedAt:     time.Now().UTC(),
+	}
+	if !strings.Contains(FormatCallMarkdown(liveRec), "(642ms)") {
+		t.Fatalf("expected live TTFB latency in transcript timeline:\n%s", FormatCallMarkdown(liveRec))
+	}
 }

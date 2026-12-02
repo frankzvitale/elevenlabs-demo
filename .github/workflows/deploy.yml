@@ -83,6 +83,7 @@ jobs:
         run: nix build --no-update-lock-file --out-link result-cli path:.#elevenlabs-cli
       - name: Push agents and run attached tests
         env:
+          BACKEND_HEALTHCHECK_URL: ${{ vars.BACKEND_HEALTHCHECK_URL }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           AGENT_BRANCH: ${{ inputs.branch }}
           DRY_RUN: ${{ inputs.dry_run }}
@@ -95,6 +96,9 @@ jobs:
             elevenlabs agents status
             elevenlabs agents graph --format ascii
             exit 0
+          fi
+          if [[ -n "${BACKEND_HEALTHCHECK_URL:-}" ]]; then
+            curl -fsS --max-time 10 "${BACKEND_HEALTHCHECK_URL%/}/healthz" > /dev/null
           fi
           push_args=(agents push --version-description "ci:${GIT_SHA}")
           if [[ -n "${AGENT_BRANCH:-}" ]]; then
